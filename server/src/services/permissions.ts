@@ -17,7 +17,7 @@ export const PERMISSION_CATALOG: { key: PermissionKey; label: string; descriptio
 ];
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, 'ADMIN'>, PermissionKey[]> = {
-  [Role.PROFESSOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.USE_AI],
+  [Role.PROFESSOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.USE_AI],
   [Role.APOIO]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.UPLOAD_SCANS],
   [Role.COORDENADOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.USE_AI],
   [Role.STUDENT]: [],

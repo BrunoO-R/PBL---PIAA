@@ -15,7 +15,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **P0-01** `(P0 · M)` — Testar instalação do zero em ambiente limpo Linux + PostgreSQL Docker + seeds *(validado em clone limpo)*
 - [x] **P0-02** `(P0 · P)` — Corrigir passo a passo do `README.md`, adicionar script `prisma:deploy`, `.nvmrc` e `engines`
 - [x] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
-- [ ] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
+- [x] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
 - [ ] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
 - [ ] **P0-06** `(P0 · P)` — Limpar contradições, senhas expostas e caminhos locais da documentação (`DOC-01` a `DOC-09`)
 - [ ] **P0-07** `(P0 · P)` — Criar roteiro estruturado de demonstração (`docs/ROTEIRO-DEMO.md`) com divisão de falas e FAQ da banca
@@ -26,7 +26,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 
 - [x] **REQ-01** `(Atendido)` — Cadastro de conteúdos organizados por curso, período e disciplina
 - [ ] **REQ-02** `(P0/P1 · M)` — Desacoplar geração de provas da OpenAI via interface `AiProvider` (OpenAI / Ollama local / banco de questões)
-- [ ] **REQ-03** `(P0 · P)` — Permitir que o Professor revise e encaminhe a avaliação diretamente ao Apoio *(coberto por `P0-04`)*
+- [x] **REQ-03** `(P0 · P)` — Permitir que o Professor revise e encaminhe a avaliação diretamente ao Apoio *(coberto por `P0-04`)*
 - [ ] **REQ-04** `(P0 · M)` — Correção automática das questões objetivas pela plataforma com conferência docente *(coberto por `P0-05`)*
 - [ ] **REQ-05** `(P1/P2 · G)` — Transcrição confiável de discursivas manuscritas *(endereçado por `OCR-01` + `OCR-05`)*
 - [ ] **REQ-06** `(Decisão)` — Confirmar com o professor se a prova semestral é por disciplina ou integrada por período/curso
@@ -51,8 +51,8 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 ## 4. Regras de Negócio (RN)
 
 - [ ] **RN-01** `(P1 · G)` — Permitir edição de avaliação (`PUT /api/assessments/:id`, modal em modo edição e exibição de `reviewNotes`)
-- [ ] **RN-02** `(P1 · P)` — Permitir criar avaliação como rascunho (`DRAFT`) ou enviar direto para revisão (`PENDING_REVIEW`)
-- [ ] **RN-03** `(P1 · P)` — Corrigir permissão de `DRAFT → PENDING_REVIEW` para `CREATE_ASSESSMENTS` (autor) e exigir `reviewNotes` ao devolver
+- [x] **RN-02** `(P1 · P)` — Permitir criar avaliação como rascunho (`DRAFT`) ou enviar direto para revisão (`PENDING_REVIEW`)
+- [x] **RN-03** `(P1 · P)` — Corrigir permissão de `DRAFT → PENDING_REVIEW` para `CREATE_ASSESSMENTS` (autor) e exigir `reviewNotes` ao devolver
 - [ ] **RN-04** `(P1 · M)` — Criar permissão `VIEW_ANSWER_KEY` para controlar visibilidade do gabarito (incluindo `COORDENADOR`)
 - [ ] **RN-05** `(P1 · P)` — Impedir auto-aprovação da prova pelo próprio autor (`requireIndependentReview` configurável em `SystemSetting`)
 - [ ] **RN-06** `(P1 · P)` — Garantir apenas uma digitalização por aluno/prova (`@@unique([assessmentId, studentCode])` + substituição)

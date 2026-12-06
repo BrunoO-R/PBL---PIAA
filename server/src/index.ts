@@ -17,6 +17,7 @@ import { extractDocumentText } from './services/documents.js';
 import { generateQuestionsFromMaterials, suggestAnswerGrades } from './services/assessment-generator.js';
 import { segmentAnswersByQuestion } from './services/answer-segmentation.js';
 import { parseAssessmentText } from './services/assessment-import.js';
+import { requiredPermissionForTransition } from './services/assessment-workflow.js';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS } from './services/permissions.js';
 
 const app = express();
@@ -63,7 +64,8 @@ async function permissionsFor(role:Role):Promise<PermissionKey[]>{
   if(role===Role.ADMIN)return Object.values(PermissionKey);
   const saved=await prisma.rolePermission.findMany({where:{role},select:{permission:true,enabled:true}});
   if(!saved.length)return DEFAULT_ROLE_PERMISSIONS[role];
-  return saved.filter(item=>item.enabled).map(item=>item.permission);
+  const savedMap=new Map(saved.map(item=>[item.permission,item.enabled]));
+  return Object.values(PermissionKey).filter(permission=>savedMap.get(permission)??DEFAULT_ROLE_PERMISSIONS[role].includes(permission));
 }
 const requirePermission=(permission:PermissionKey):express.RequestHandler=>(req:AuthRequest,res,next)=>{
   if(!req.user)return res.status(401).json({message:'Autenticação necessária.'});
@@ -286,11 +288,11 @@ app.delete('/api/assessments/:id',auth,allow(Role.ADMIN),async(req,res)=>{
   res.json({deleted:true,message:'Avaliação removida.'});
 });
 app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), async (req:AuthRequest,res) => {
-  const p=z.object({title:z.string().min(3),subjectId:z.string(),semester:z.string(),year:z.coerce.number().int(),questions:z.array(z.object({statement:z.string().min(5),type:z.nativeEnum(QuestionType),points:z.number().positive(),answerKey:z.string().optional(),rubric:z.string().optional(),options:z.array(z.object({text:z.string(),isCorrect:z.boolean()})).optional()})).min(1)}).safeParse(req.body);
+  const p=z.object({title:z.string().min(3),subjectId:z.string(),semester:z.string(),year:z.coerce.number().int(),status:z.enum([AssessmentStatus.DRAFT,AssessmentStatus.PENDING_REVIEW]).default(AssessmentStatus.PENDING_REVIEW),questions:z.array(z.object({statement:z.string().min(5),type:z.nativeEnum(QuestionType),points:z.number().positive(),answerKey:z.string().optional(),rubric:z.string().optional(),options:z.array(z.object({text:z.string(),isCorrect:z.boolean()})).optional()})).min(1)}).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Revise os dados e inclua pelo menos uma questão.'});
-  const {questions,...data}=p.data;
+  const {questions,status,...data}=p.data;
   const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},select:{id:true}});
-  const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
+  const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
   res.status(201).json(assessment);
 });
 app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_ASSESSMENTS),upload.single('file') as unknown as express.RequestHandler,async(req:AuthRequest,res)=>{
@@ -324,13 +326,28 @@ app.post('/api/assessments/generate', auth, requirePermission(PermissionKey.CREA
   }catch(error){console.error('Falha na geração assistida:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível gerar a avaliação. Revise o material ou a configuração do provedor.'});}
 });
 app.patch('/api/assessments/:id/status', auth, async (req:AuthRequest,res) => {
-  const p=z.object({status:z.nativeEnum(AssessmentStatus)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Status inválido.'});
-  const requiredPermission=new Set<AssessmentStatus>([AssessmentStatus.DRAFT,AssessmentStatus.PENDING_REVIEW,AssessmentStatus.APPROVED]).has(p.data.status)?PermissionKey.REVIEW_ASSESSMENTS:PermissionKey.SEND_TO_SUPPORT;
+  const p=z.object({status:z.nativeEnum(AssessmentStatus),reviewNotes:z.string().trim().max(2000).optional()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Status ou observações de revisão inválidos.'});
+  const current=await prisma.assessment.findUnique({where:{id:req.params.id}});
+  if(!current)return res.status(404).json({message:'Avaliação não encontrada.'});
+  const requiredPermission=requiredPermissionForTransition(current.status,p.data.status);
+  if(!requiredPermission)return res.status(409).json({message:'Esta mudança de etapa não é permitida.'});
   if(!await userHasPermission(req.user!.role,requiredPermission))return res.status(403).json({message:'Seu perfil não tem permissão para esta mudança de etapa.'});
-  const current=await prisma.assessment.findUnique({where:{id:req.params.id}}); if(!current)return res.status(404).json({message:'Avaliação não encontrada.'});
-  const transitions:Record<string,string[]>={DRAFT:['PENDING_REVIEW'],PENDING_REVIEW:['APPROVED','DRAFT'],APPROVED:['SENT_TO_SUPPORT','PENDING_REVIEW'],SENT_TO_SUPPORT:['COMPLETED','APPROVED'],COMPLETED:[]};
-  if(!transitions[current.status].includes(p.data.status))return res.status(409).json({message:'Esta mudança de etapa não é permitida.'});
-  res.json(await prisma.assessment.update({where:{id:req.params.id},data:{status:p.data.status,...(new Set<string>([AssessmentStatus.APPROVED,AssessmentStatus.PENDING_REVIEW]).has(p.data.status)?{reviewedById:req.user!.id,reviewedAt:new Date()}:{} )}}));
+  if(current.status===AssessmentStatus.DRAFT&&p.data.status===AssessmentStatus.PENDING_REVIEW&&req.user!.role!==Role.ADMIN&&req.user!.role!==Role.COORDENADOR&&current.professorId!==req.user!.id){
+    return res.status(403).json({message:'Apenas o autor da avaliação pode enviá-la para revisão.'});
+  }
+  if(current.status===AssessmentStatus.PENDING_REVIEW&&p.data.status===AssessmentStatus.DRAFT&&!p.data.reviewNotes){
+    return res.status(400).json({message:'Informe as observações de revisão ao devolver a avaliação para rascunho.'});
+  }
+  const isReviewAction=current.status===AssessmentStatus.PENDING_REVIEW&&(p.data.status===AssessmentStatus.APPROVED||p.data.status===AssessmentStatus.DRAFT);
+  res.json(await prisma.assessment.update({
+    where:{id:req.params.id},
+    data:{
+      status:p.data.status,
+      ...(p.data.reviewNotes!==undefined?{reviewNotes:p.data.reviewNotes||null}:{}),
+      ...(isReviewAction?{reviewedById:req.user!.id,reviewedAt:new Date()}:{}),
+    },
+  }));
 });
 app.get('/api/assessments/:id/download',auth,requirePermission(PermissionKey.DOWNLOAD_ASSESSMENTS),async(req:AuthRequest,res)=>{
   const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}}}});

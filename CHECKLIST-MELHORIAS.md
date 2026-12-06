@@ -87,9 +87,9 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **SEG-02** `(P1 · M)` — Invalidar sessões no logout e na troca de senha com `User.tokenVersion` (`POST /api/auth/logout`)
 - [ ] **SEG-03** `(P1 · P)` — Rate limit dedicado em `/api/auth/login` e bloqueio temporário após falhas consecutivas
 - [ ] **SEG-04** `(P0/P1 · P)` — Troca obrigatória de senha inicial (`mustChangePassword`), política mínima de 10 caracteres e bloqueio do seed demo em produção
-- [ ] **SEG-05** `(P1 · P)` — Restringir impersonation estritamente a `NODE_ENV === 'development'` e bloquear ações destrutivas durante visualização
+- [x] **SEG-05** `(P1 · P)` — Restringir impersonation estritamente a `NODE_ENV === 'development'` e bloquear ações destrutivas durante visualização
 - [ ] **SEG-06** `(P1 · M)` — Upload seguro (`multer@2`, validação de assinatura real `file-type`, UUID no disco e limpeza de arquivos órfãos)
-- [ ] **SEG-07** `(P1 · P)` — Restringir portas locais a `127.0.0.1` no `docker-compose.yml` e no script `dev` do Vite (`dev:lan` separado)
+- [x] **SEG-07** `(P1 · P)` — Restringir portas locais a `127.0.0.1` no `docker-compose.yml` e no script `dev` do Vite (`dev:lan` separado)
 - [ ] **SEG-08** `(P1 · M)` — Atualização planejada de dependências com alertas no `npm audit` (`prisma`, `zod`, `multer`) + Dependabot
 - [ ] **SEG-09** `(P1 · M)` — Tabela imutável `AuditLog` para ações críticas e painel de auditoria exclusivo para `ADMIN`
 - [ ] **SEG-10** `(P1 · M)` — Política LGPD de retenção automática de scans (`scanRetentionDays`), exportação de dados do titular e aviso de privacidade

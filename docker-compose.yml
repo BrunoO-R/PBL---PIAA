@@ -4,11 +4,11 @@ services:
     container_name: piaa-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_DB: piaa
-      POSTGRES_USER: piaa
-      POSTGRES_PASSWORD: piaa_dev_password
+      POSTGRES_DB: ${POSTGRES_DB:-piaa}
+      POSTGRES_USER: ${POSTGRES_USER:-piaa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-piaa_dev_password}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - piaa_data:/var/lib/postgresql/data
 volumes:

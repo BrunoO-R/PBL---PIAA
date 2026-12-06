@@ -49,8 +49,28 @@ interface AuthRequest extends express.Request { user?: { id: string; role: Role;
 const auth = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ message: 'Autenticação necessária.' });
-  try { const payload=jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { id: string; impersonatedBy?: string };const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});if(payload.impersonatedBy){const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});}req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};next(); }
+  try {
+    const payload=jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { id: string; impersonatedBy?: string };
+    const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});
+    if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});
+    if(payload.impersonatedBy){
+      if(!adminImpersonationEnabled)return res.status(401).json({message:'A visualização temporária de perfis está desativada neste ambiente.'});
+      const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});
+      if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});
+      if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+        console.info(`[impersonation] admin=${payload.impersonatedBy} atuando como=${user.id}(${user.role}) em ${req.method} ${req.originalUrl}`);
+      }
+    }
+    req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};
+    next();
+  }
   catch { return res.status(401).json({ message: 'Sessão inválida ou expirada.' }); }
+};
+const forbidDuringImpersonation: express.RequestHandler = (req: AuthRequest, res, next) => {
+  if (req.user?.impersonatedBy) {
+    return res.status(403).json({ message: 'Ações destrutivas ou fechamento de notas são bloqueados durante a visualização temporária de perfil.' });
+  }
+  next();
 };
 const allow = (...roles: Role[]) => (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
   if (!req.user || !roles.includes(req.user.role)) return res.status(403).json({ message: 'Você não tem permissão para esta operação.' });
@@ -215,7 +235,7 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
     res.status(500).json({message:'Não foi possível atualizar o usuário.'});
   }
 });
-app.delete('/api/users/:id',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+app.delete('/api/users/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
   if(req.params.id===req.user!.id)return res.status(400).json({message:'Não é possível excluir o próprio acesso.'});
   const target=await prisma.user.findUnique({where:{id:req.params.id},include:{_count:{select:{contents:true,assessments:true}}}});if(!target)return res.status(404).json({message:'Usuário não encontrado.'});
   if(target._count.contents||target._count.assessments){const disabled=await prisma.user.update({where:{id:target.id},data:{active:false},select:{id:true,name:true,active:true}});return res.json({deleted:false,deactivated:true,user:disabled,message:'A conta foi desativada para preservar materiais e avaliações associados.'});}
@@ -255,7 +275,7 @@ app.get('/api/contents/:id/file',auth,requirePermission(PermissionKey.VIEW_MATER
   res.type(item.mimeType||'application/octet-stream').setHeader('Content-Disposition',`inline; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
   res.sendFile(safeFile,error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo do material não encontrado.'});});
 });
-app.delete('/api/contents/:id',auth,requirePermission(PermissionKey.MANAGE_MATERIALS),async(req:AuthRequest,res)=>{
+app.delete('/api/contents/:id',auth,forbidDuringImpersonation,requirePermission(PermissionKey.MANAGE_MATERIALS),async(req:AuthRequest,res)=>{
   const item=await prisma.content.findUnique({where:{id:req.params.id}});
   if(!item)return res.status(404).json({message:'Material não encontrado.'});
   if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Você só pode remover materiais cadastrados por você.'});
@@ -281,7 +301,7 @@ app.get('/api/assessments', auth, requirePermission(PermissionKey.VIEW_ASSESSMEN
   const items=await prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
   res.json(items.map(item=>({...item,questions:item.questions.map(question=>req.user!.role===Role.ADMIN||req.user!.role===Role.PROFESSOR?question:{...question,answerKey:null,rubric:null,options:question.options.map(({isCorrect,...option})=>option)})})));
 });
-app.delete('/api/assessments/:id',auth,allow(Role.ADMIN),async(req,res)=>{
+app.delete('/api/assessments/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{_count:{select:{submissions:true}}}});
   if(!item)return res.status(404).json({message:'Avaliação não encontrada.'});
   if(item._count.submissions>0)return res.status(409).json({message:'Esta avaliação já tem provas digitalizadas. Remova ou arquive os registros vinculados antes de qualquer exclusão.'});
@@ -405,7 +425,7 @@ app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIO
   const protectQuestion=(question:any)=>canSeeAnswerKey?question:{...question,answerKey:null,rubric:null,options:question.options?.map(({isCorrect,...option}:any)=>option)};
   res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(protectQuestion)},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null}),question:protectQuestion(answer.question)}))})));
 });
-app.delete('/api/submissions/:id',auth,allow(Role.ADMIN),async(req,res)=>{
+app.delete('/api/submissions/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});
   if(!item)return res.status(404).json({message:'Prova digitalizada não encontrada.'});
   await prisma.submission.delete({where:{id:item.id}});
@@ -427,6 +447,9 @@ app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(Permission
 });
 app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),async(req:AuthRequest,res)=>{
   const p=z.object({transcriptionText:z.string().optional(),answers:z.array(z.object({id:z.string(),transcribedText:z.string().optional(),awardedScore:z.number().min(0).optional(),feedback:z.string().optional(),selectedOptionLabel:z.string().nullable().optional()})).min(1)}).safeParse(req.body);if(!p.success)return res.status(400).json({message:'Dados de revisão inválidos.'});
+  if(req.user!.impersonatedBy&&p.data.answers.some(answer=>answer.awardedScore!==undefined)){
+    return res.status(403).json({message:'O fechamento ou alteração de notas é bloqueado durante a visualização temporária de perfil.'});
+  }
   const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{questions:true}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});
   for(const answer of p.data.answers){
     const current=await prisma.answer.findFirst({where:{id:answer.id,submissionId:sub.id},include:{question:{include:{options:true}}}});

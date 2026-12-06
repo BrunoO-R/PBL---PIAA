@@ -9,16 +9,22 @@ MVP inicial de uma plataforma web para apoiar o fluxo de conteúdos, elaboraçã
 - Back-end: Node.js + Express + TypeScript
 - Banco: PostgreSQL + Prisma ORM
 - Autenticação: JWT + bcrypt
-- Upload: Multer (PDF/DOCX/PPTX, limite de 15 MB)
+- Upload: Multer (materiais PDF/DOCX/PPTX até 15 MB; provas digitalizadas em PDF até 20 MB)
 
 ## Requisitos
-- Node.js 22.23.4 ou superior (requisito do OfficeParser usado na extração local)
+- Node.js 22 LTS (`.nvmrc` define `22`; o `officeparser@8.9.0` declara suporte oficial a `>=22.23.4 <23 || >=24.22.1 <25 || >=26.12.1`)
 - npm 10 ou superior
-- Docker Desktop (ou PostgreSQL 16 instalado)
+- Docker (ou PostgreSQL 16 instalado localmente)
 
 ## Como executar
 
-1. Descompacte o projeto e abra a pasta `piaa` no VS Code.
+1. Clone o repositório e acesse a pasta do projeto:
+
+```bash
+git clone https://github.com/BrunoO-R/PBL---PIAA.git
+cd PBL---PIAA
+```
+
 2. Instale as dependências na raiz:
 
 ```bash
@@ -31,28 +37,30 @@ npm install
 docker compose up -d
 ```
 
-4. Configure o backend:
+4. Configure o arquivo de variáveis do back-end:
 
 ```bash
-cd server
-cp .env.example .env
+cp server/.env.example server/.env
 ```
 
-No Windows PowerShell, caso `cp` não funcione:
+No Windows PowerShell:
 
 ```powershell
-Copy-Item .env.example .env
+Copy-Item server/.env.example server/.env
 ```
 
-5. Gere o Prisma Client, crie as tabelas e cadastre os dados iniciais:
+5. Gere o Prisma Client, aplique as migrações existentes e popule os dados iniciais e de demonstração:
 
 ```bash
-npm run prisma:generate
-npm run prisma:migrate -- --name academic_workflow
-npm run seed
+npm --workspace server run prisma:generate
+npm --workspace server run prisma:deploy
+npm --workspace server run seed
+npm --workspace server run seed:demo
 ```
 
-6. Em outro terminal, na pasta raiz do projeto, execute:
+> Use `npm --workspace server run prisma:migrate` apenas quando estiver criando uma **nova** migração após alterar `server/prisma/schema.prisma`.
+
+6. Na pasta raiz do projeto, inicie API e front-end simultaneamente:
 
 ```bash
 npm run dev
@@ -62,21 +70,10 @@ npm run dev
 
 API: `http://localhost:3333/api/health`
 
-## Acesso inicial de demonstração
-- Login: `Teste`
-- Senha: `Teste123`
-
-**Troque essa senha e configure um JWT_SECRET forte antes de qualquer uso compartilhado.** O usuário inicial é apenas para desenvolvimento local.
-
-O comando `seed:demo` também cria o acesso de coordenador para testes: login `TesteCoordenador`, senha `TesteCoord123`.
-
-Para inserir materiais e avaliações fictícios de demonstração (a operação não duplica os itens já existentes), execute na raiz:
-
-```powershell
-npm --workspace server run seed:demo
-```
-
-Os PDFs gerados são identificados como materiais sintéticos de teste e não devem ser usados como conteúdo oficial.
+## Contas locais de desenvolvimento e demonstração
+- `seed` cria a conta administrativa inicial `Teste` (`teste@piaa.local`).
+- `seed:demo` cria de forma idempotente as contas `TesteProfessor`, `TesteApoio`, `TesteCoordenador` e `TesteAluno`, além de materiais sintéticos, avaliações e uma prova digitalizada de teste (`DEMO-ALUNO-001`).
+- As credenciais iniciais de desenvolvimento estão definidas em `server/prisma/seed.ts` e `server/prisma/seed-demo.ts` (podendo ser sobrescritas via variáveis `DEMO_*_PASSWORD` no `server/.env`). **Altere todas as senhas e configure um `JWT_SECRET` forte antes de qualquer ambiente compartilhado.**
 
 ## Funcionalidades já implementadas
 - Login e autenticação JWT.
@@ -84,7 +81,7 @@ Os PDFs gerados são identificados como materiais sintéticos de teste e não de
 - Dashboard com indicadores.
 - Cadastro de cursos e disciplinas pela API (restrito a ADMIN).
 - Cadastro de materiais e upload de documentos.
-- Cadastro de avaliação com questão inicial objetiva ou discursiva.
+- Avaliações com múltiplas questões (objetivas e discursivas), com criação manual, importação de arquivo (PDF/DOCX/PPTX) ou geração assistida por IA.
 - Fluxo de status: rascunho, revisão, aprovada, enviada ao apoio e concluída.
 - Endpoint de envio de prova digitalizada com identificação informada do estudante.
 - Interface responsiva com navegação, materiais, avaliações e painéis.

@@ -13,7 +13,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 ## 1. Fase 0 — Prioridade Máxima para Apresentação (P0)
 
 - [x] **P0-01** `(P0 · M)` — Testar instalação do zero em ambiente limpo Linux + PostgreSQL Docker + seeds *(validado em clone limpo)*
-- [ ] **P0-02** `(P0 · P)` — Corrigir passo a passo do `README.md`, adicionar script `prisma:deploy`, `.nvmrc` e `engines`
+- [x] **P0-02** `(P0 · P)` — Corrigir passo a passo do `README.md`, adicionar script `prisma:deploy`, `.nvmrc` e `engines`
 - [ ] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
 - [ ] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
 - [ ] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
@@ -39,11 +39,11 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **DOC-02** `(P0 · P)` — Unificar versão real instalada do `multer` na documentação conforme `package-lock.json`
 - [ ] **DOC-03** `(P0 · P)` — Atualizar `ARCHITECTURE.md` e `RELATORIO-ANALISE.md` sobre a segmentação heurística do OCR por questão
 - [ ] **DOC-04** `(P0 · P)` — Remover avisos defasados sobre ausência de CRUD de usuários, ausência de OCR e `JWT_SECRET` padrão fixo
-- [ ] **DOC-05** `(P0 · P)` — Atualizar descrição de avaliações no `README.md` (múltiplas questões, criação manual, importação e IA)
-- [ ] **DOC-06** `(P0 · P)` — Corrigir comando de migração (`prisma:deploy`), uso de `git clone` e limites de upload (15 MB / 20 MB) no `README.md`
+- [x] **DOC-05** `(P0 · P)` — Atualizar descrição de avaliações no `README.md` (múltiplas questões, criação manual, importação e IA)
+- [x] **DOC-06** `(P0 · P)` — Corrigir comando de migração (`prisma:deploy`), uso de `git clone` e limites de upload (15 MB / 20 MB) no `README.md`
 - [ ] **DOC-07** `(P0 · P)` — Substituir links absolutos locais (`file:///home/...`) por caminhos relativos do repositório
 - [ ] **DOC-08** `(P0 · P)` — Remover senhas em texto claro do `README.md` e `RELATORIO-ANALISE.md` (referenciar `seed.ts` / `seed-demo.ts`)
-- [ ] **DOC-09** `(P0 · P)` — Documentar requisito real de versão do Node.js e registrar em `.nvmrc` e `package.json`
+- [x] **DOC-09** `(P0 · P)` — Documentar requisito real de versão do Node.js e registrar em `.nvmrc` e `package.json`
 - [ ] **DOC-10** `(P1 · M)` — Reorganizar documentação em `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/decisions/`, `CHANGELOG.md` e `CONTRIBUTING.md`
 
 ---

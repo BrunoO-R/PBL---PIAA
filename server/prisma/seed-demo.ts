@@ -7,6 +7,7 @@ import bcrypt from 'bcryptjs';
 import { PrismaClient, AssessmentStatus, QuestionType, Role, ContentExtractionStatus, SubmissionStatus } from '@prisma/client';
 import { extractDocumentText } from '../src/services/documents.js';
 import { segmentAnswersByQuestion } from '../src/services/answer-segmentation.js';
+import { evaluateObjectiveAnswer } from '../src/services/option-detection.js';
 
 const prisma=new PrismaClient();
 const uploadDir=path.resolve(process.env.UPLOAD_DIR||'uploads');
@@ -106,9 +107,9 @@ async function main(){
     await prisma.assessment.create({data:{title:sample.title,semester,year,status:sample.status,subjectId:subject.id,professorId:professor.id,sourceContents:{connect:materials.map(material=>({id:material.id}))},questions:{create:sample.questions.map((question,position)=>({...question,position,options:{create:question.options}}))}}});assessmentsCreated++;
   }
   let sampleSubmissionCreated=0;
-  const demoAssessment=await prisma.assessment.findFirst({where:{title:'AVALIAÇÃO TESTE 03 — Prova respondida de demonstração',professorId:professor.id},include:{questions:{orderBy:{position:'asc'}}}});
+  const demoAssessment=await prisma.assessment.findFirst({where:{title:'AVALIAÇÃO TESTE 03 — Prova respondida de demonstração',professorId:professor.id},include:{questions:{include:{options:true},orderBy:{position:'asc'}}}});
   if(demoAssessment){
-    const demoStudentCode='DEMO-ALUNO-001';const existing=await prisma.submission.findFirst({where:{assessmentId:demoAssessment.id,studentCode:demoStudentCode}});
+    const demoStudentCode='DEMO-ALUNO-001';const existing=await prisma.submission.findFirst({where:{assessmentId:demoAssessment.id,studentCode:demoStudentCode},include:{answers:true}});
     if(!existing){
       const filePath='demo-prova-respondida.pdf';const absolutePath=path.join(uploadDir,filePath);
       const fileAnswers=['Resposta: B. O feedback compara resultados com o objetivo e mostra quando precisamos ajustar o sistema.','O limite indica o que faz parte do sistema. O ambiente inclui fatores externos, como usuários e outras regras, que podem influenciá-lo.'];
@@ -116,9 +117,19 @@ async function main(){
         await writeAnsweredPdf(absolutePath,demoAssessment.title,fileAnswers);
         const transcriptionText=await extractDocumentText(absolutePath,settings?.localOcrEnabled??false);
         const segmented=segmentAnswersByQuestion(transcriptionText,demoAssessment.questions);
-        await prisma.submission.create({data:{studentCode:demoStudentCode,studentName:'Aluno de demonstração (fictício)',filePath,fileName:'prova-respondida-demonstracao.pdf',mimeType:'application/pdf',status:transcriptionText?SubmissionStatus.OCR_REVIEW:SubmissionStatus.NEEDS_REVIEW,transcriptionText,processingEngine:'local-ocr-demo',processedAt:new Date(),assessmentId:demoAssessment.id,answers:{create:demoAssessment.questions.map(question=>({questionId:question.id,transcribedText:segmented[question.id]||undefined,needsHumanReview:true}))}}});
+        await prisma.submission.create({data:{studentCode:demoStudentCode,studentName:'Aluno de demonstração (fictício)',filePath,fileName:'prova-respondida-demonstracao.pdf',mimeType:'application/pdf',status:transcriptionText?SubmissionStatus.OCR_REVIEW:SubmissionStatus.NEEDS_REVIEW,transcriptionText,processingEngine:'local-ocr-demo',processedAt:new Date(),assessmentId:demoAssessment.id,answers:{create:demoAssessment.questions.map(question=>{const answerText=segmented[question.id]||undefined;const auto=question.type===QuestionType.OBJECTIVE?evaluateObjectiveAnswer(answerText,question):null;return {questionId:question.id,transcribedText:answerText,selectedOptionLabel:auto?.selectedOptionLabel||undefined,suggestedScore:auto?.suggestedScore??undefined,feedback:auto?.feedback||undefined,needsHumanReview:true};})}}});
         sampleSubmissionCreated=1;
       }catch(error){if(existsSync(absolutePath))unlinkSync(absolutePath);throw error;}
+    } else {
+      for (const answer of existing.answers) {
+        const question = demoAssessment.questions.find(q => q.id === answer.questionId);
+        if (question?.type === QuestionType.OBJECTIVE && answer.selectedOptionLabel === null) {
+          const auto = evaluateObjectiveAnswer(answer.transcribedText, question);
+          if (auto.selectedOptionLabel) {
+            await prisma.answer.update({ where: { id: answer.id }, data: { selectedOptionLabel: auto.selectedOptionLabel, suggestedScore: auto.suggestedScore, feedback: auto.feedback } });
+          }
+        }
+      }
     }
   }
   console.log(JSON.stringify({course:subject.course.name,period:subject.period.label,subject:subject.name,materialsCreated:materialCreated,materialsTotal:materials.length,assessmentsCreated,assessmentsTotal:assessmentSamples.length,sampleSubmissionCreated,semester,year}));

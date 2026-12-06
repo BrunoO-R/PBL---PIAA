@@ -16,7 +16,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **P0-02** `(P0 · P)` — Corrigir passo a passo do `README.md`, adicionar script `prisma:deploy`, `.nvmrc` e `engines`
 - [x] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
 - [x] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
-- [ ] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
+- [x] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
 - [ ] **P0-06** `(P0 · P)` — Limpar contradições, senhas expostas e caminhos locais da documentação (`DOC-01` a `DOC-09`)
 - [ ] **P0-07** `(P0 · P)` — Criar roteiro estruturado de demonstração (`docs/ROTEIRO-DEMO.md`) com divisão de falas e FAQ da banca
 
@@ -27,7 +27,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **REQ-01** `(Atendido)` — Cadastro de conteúdos organizados por curso, período e disciplina
 - [ ] **REQ-02** `(P0/P1 · M)` — Desacoplar geração de provas da OpenAI via interface `AiProvider` (OpenAI / Ollama local / banco de questões)
 - [x] **REQ-03** `(P0 · P)` — Permitir que o Professor revise e encaminhe a avaliação diretamente ao Apoio *(coberto por `P0-04`)*
-- [ ] **REQ-04** `(P0 · M)` — Correção automática das questões objetivas pela plataforma com conferência docente *(coberto por `P0-05`)*
+- [x] **REQ-04** `(P0 · M)` — Correção automática das questões objetivas pela plataforma com conferência docente *(coberto por `P0-05`)*
 - [ ] **REQ-05** `(P1/P2 · G)` — Transcrição confiável de discursivas manuscritas *(endereçado por `OCR-01` + `OCR-05`)*
 - [ ] **REQ-06** `(Decisão)` — Confirmar com o professor se a prova semestral é por disciplina ou integrada por período/curso
 
@@ -76,7 +76,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **OCR-04** `(P1 · M)` — Upload em lote do PDF escaneado da turma inteira (`POST /api/assessments/:id/submissions/batch`)
 - [ ] **OCR-05** `(P2 · G)` — Interface `HandwritingRecognizer` com suporte a modelos HTR / multimodais em recortes de respostas
 - [ ] **OCR-06** `(P1 · M)` — Processamento assíncrono de OCR em fila (`pg-boss` no PostgreSQL + worker dedicado)
-- [ ] **OCR-07** `(P1 · P)` — Centralizar detecção da alternativa marcada no servidor (`option-detection.ts` + `Answer.selectedOptionLabel`)
+- [x] **OCR-07** `(P1 · P)` — Centralizar detecção da alternativa marcada no servidor (`option-detection.ts` + `Answer.selectedOptionLabel`)
 - [ ] **OCR-08** `(P1 · M)` — Mascarar dados pessoais (nome, matrícula, CPF, e-mail, telefone) antes de chamadas à IA externa
 
 ---
@@ -115,7 +115,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 
 ## 8. Experiência de Uso e Acessibilidade (UX)
 
-- [ ] **UX-01** `(P1 · P)` — Status de correção acessíveis sem depender apenas de cor (ícones `Check`, `X`, `HelpCircle` + rótulos claros)
+- [x] **UX-01** `(P1 · P)` — Status de correção acessíveis sem depender apenas de cor (ícones `Check`, `X`, `HelpCircle` + rótulos claros)
 - [ ] **UX-02** `(P1 · M)` — Dashboard personalizado por perfil com fila de ações pendentes
 - [ ] **UX-03** `(P1 · G)` — Correção por turma (visão em grade aluno × questão, correção sequencial por questão, atalhos e auto-save)
 - [ ] **UX-04** `(P1 · M)` — Gestão visual completa de Cursos, Períodos e Disciplinas + importação via CSV

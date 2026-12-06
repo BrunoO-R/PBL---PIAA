@@ -1,4 +1,4 @@
-import dotenv from 'dotenv';
+import './lib/async-errors.js';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -12,26 +12,19 @@ import crypto from 'node:crypto';
 import { PrismaClient, Role, AssessmentStatus, QuestionType, PermissionKey } from '@prisma/client';
 import { z } from 'zod';
 import PDFDocument from 'pdfkit';
-import { configuredAiProvider, extractDocumentText, localOcrEnabled } from './services/documents.js';
+import { config } from './config.js';
+import { extractDocumentText } from './services/documents.js';
 import { generateQuestionsFromMaterials, suggestAnswerGrades } from './services/assessment-generator.js';
 import { segmentAnswersByQuestion } from './services/answer-segmentation.js';
 import { parseAssessmentText } from './services/assessment-import.js';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS } from './services/permissions.js';
 
-const envFile=path.resolve(process.cwd(),fs.existsSync(path.resolve(process.cwd(),'server/.env'))?'server/.env':'.env');
-dotenv.config({path:envFile});
 const app = express();
 const prisma = new PrismaClient();
-const PORT = Number(process.env.PORT || 3333);
-const JWT_SECRET = (() => {
-  const configured = process.env.JWT_SECRET?.trim();
-  if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET é obrigatório em produção.');
-  console.warn('JWT_SECRET não configurado; gerando segredo efêmero para esta sessão de desenvolvimento.');
-  return crypto.randomBytes(48).toString('hex');
-})();
-const adminImpersonationEnabled = process.env.PIAA_ENABLE_ADMIN_IMPERSONATION === 'true' && process.env.NODE_ENV !== 'production';
-const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
+const PORT = config.port;
+const JWT_SECRET = config.jwtSecret;
+const adminImpersonationEnabled = config.adminImpersonationEnabled;
+const uploadDir = config.uploadDir;
 fs.mkdirSync(uploadDir, { recursive: true });
 function resolveUploadPath(storedPath: string): string | null {
   const safeName = path.basename(storedPath);
@@ -39,8 +32,14 @@ function resolveUploadPath(storedPath: string): string | null {
   const resolved = path.resolve(uploadDir, safeName);
   return resolved.startsWith(uploadDir + path.sep) ? resolved : null;
 }
+async function unlinkQuietly(filePath?: string): Promise<void> {
+  if (!filePath) return;
+  await fs.promises.unlink(filePath).catch(error => {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Falha ao limpar arquivo temporário:', error);
+  });
+}
 app.use(helmet());
-app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+app.use(cors({ origin: config.clientOrigin }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }) as unknown as express.RequestHandler);
 
@@ -74,7 +73,7 @@ const requireAnyPermission=(...permissions:PermissionKey[]):express.RequestHandl
   if(!req.user)return res.status(401).json({message:'Autenticação necessária.'});
   Promise.all(permissions.map(permission=>userHasPermission(req.user!.role,permission))).then(results=>results.some(Boolean)?next():res.status(403).json({message:'Seu perfil não tem permissão para esta operação.'})).catch(next);
 };
-const storage = multer.diskStorage({ destination: uploadDir, filename: (_req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random()*1e9)}${path.extname(file.originalname).toLowerCase()}`) });
+const storage = multer.diskStorage({ destination: uploadDir, filename: (_req, file, cb) => cb(null, `${crypto.randomUUID()}${path.extname(file.originalname).toLowerCase()}`) });
 const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 }, fileFilter: (_req, file, cb) => {
   const allowed = ['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation'];
   cb(null, allowed.includes(file.mimetype));
@@ -82,13 +81,13 @@ const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 }, fileFil
 const scanUpload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (_req,file,cb) => cb(null,file.mimetype==='application/pdf') });
 
 app.get('/api/health', (_req,res) => res.json({ status:'ok', service:'PIAA API' }));
-app.get('/api/ai/status',auth,requirePermission(PermissionKey.USE_AI),(_req,res)=>res.json({provider:configuredAiProvider(),enabled:configuredAiProvider()==='openai'&&Boolean(process.env.OPENAI_API_KEY?.trim()&&process.env.AI_MODEL?.trim())}));
+app.get('/api/ai/status',auth,requirePermission(PermissionKey.USE_AI),(_req,res)=>res.json({provider:config.aiProvider,enabled:config.aiProvider==='openai'&&Boolean(config.openAiApiKey&&config.aiModel)}));
 app.get('/api/admin/settings',auth,allow(Role.ADMIN),async(_req,res)=>{
   const [settings,database]=await Promise.all([
-    prisma.systemSetting.upsert({where:{id:'main'},create:{localOcrEnabled:localOcrEnabled()},update:{}}),
+    prisma.systemSetting.upsert({where:{id:'main'},create:{localOcrEnabled:config.localOcrEnabled},update:{}}),
     prisma.$queryRaw`SELECT 1 AS connected`,
   ]);
-  const provider=configuredAiProvider();const aiEnabled=provider==='openai'&&Boolean(process.env.OPENAI_API_KEY?.trim()&&process.env.AI_MODEL?.trim());
+  const provider=config.aiProvider;const aiEnabled=provider==='openai'&&Boolean(config.openAiApiKey&&config.aiModel);
   res.json({settings,services:{api:'online',database:Array.isArray(database)?'connected':'unavailable',localOcr:settings.localOcrEnabled?'enabled':'disabled',ai:{provider,enabled:aiEnabled}}});
 });
 app.put('/api/admin/settings',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
@@ -264,7 +263,9 @@ app.delete('/api/contents/:id',auth,requirePermission(PermissionKey.MANAGE_MATER
 });
 app.post('/api/contents', auth, requirePermission(PermissionKey.MANAGE_MATERIALS), upload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
   const p=z.object({title:z.string().min(2),description:z.string().optional(),subjectId:z.string()}).safeParse(req.body);
-  if(!p.success)return res.status(400).json({message:'Título e disciplina são obrigatórios.'});
+  if(!p.success){await unlinkQuietly(req.file?.path);return res.status(400).json({message:'Título e disciplina são obrigatórios.'});}
+  const subjectExists=await prisma.subject.findUnique({where:{id:p.data.subjectId},select:{id:true}});
+  if(!subjectExists){await unlinkQuietly(req.file?.path);return res.status(404).json({message:'Disciplina não encontrada.'});}
   let extractedText:string|undefined; let extractionStatus:'PENDING'|'PROCESSED'|'FAILED'='PENDING'; let extractionError:string|undefined;
   if(req.file)try { extractedText=await extractDocumentText(req.file.path); extractionStatus=extractedText?'PROCESSED':'FAILED'; if(!extractedText)extractionError='Nenhum texto foi encontrado no documento.'; }
   catch(error){ extractionStatus='FAILED'; extractionError=error instanceof Error?error.message:'Falha ao extrair texto'; }
@@ -295,7 +296,7 @@ app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESS
 app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_ASSESSMENTS),upload.single('file') as unknown as express.RequestHandler,async(req:AuthRequest,res)=>{
   if(!req.file)return res.status(400).json({message:'Selecione um arquivo PDF, DOCX ou PPTX para importar.'});
   try{
-    const text=await extractDocumentText(req.file.path,localOcrEnabled());
+    const text=await extractDocumentText(req.file.path,config.localOcrEnabled);
     const questions=parseAssessmentText(text);
     if(!questions.length)return res.status(422).json({message:'Não encontrei questões nesse arquivo. Use questões numeradas (1., 2.) e alternativas no formato A), B), C) e D).'});
     res.json({fileName:req.file.originalname,questions});
@@ -309,9 +310,9 @@ app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_A
 app.post('/api/assessments/generate', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), requirePermission(PermissionKey.USE_AI), async (req:AuthRequest,res) => {
   const p=z.object({title:z.string().trim().min(3).max(150),subjectId:z.string(),semester:z.string().min(1).max(20),year:z.number().int().min(2000).max(2200),objectiveCount:z.number().int().min(0).max(30),essayCount:z.number().int().min(0).max(30)}).refine(value=>value.objectiveCount+value.essayCount>0&&value.objectiveCount+value.essayCount<=30).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Informe título, disciplina, semestre, ano e uma quantidade válida de questões (1 a 30).'});
-  const provider=configuredAiProvider();if(provider==='none')return res.status(503).json({message:'Geração automática desativada. Nenhum material é enviado externamente enquanto AI_PROVIDER=none.'});
+  const provider=config.aiProvider;if(provider==='none')return res.status(503).json({message:'Geração automática desativada. Nenhum material é enviado externamente enquanto AI_PROVIDER=none.'});
   if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado. Opções nesta versão: none ou openai.'});
-  const apiKey=process.env.OPENAI_API_KEY?.trim();const model=process.env.AI_MODEL?.trim();if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL em server/.env para habilitar geração externa.'});
+  const apiKey=config.openAiApiKey;const model=config.aiModel;if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL em server/.env para habilitar geração externa.'});
   const subject=await prisma.subject.findUnique({where:{id:p.data.subjectId},include:{course:true,period:true}});if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
   const sourceRecords=await prisma.content.findMany({where:{subjectId:subject.id,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},orderBy:{createdAt:'desc'},take:20,select:{id:true,title:true,extractedText:true}});
   if(!sourceRecords.length)return res.status(400).json({message:'Cadastre materiais com texto extraído para esta disciplina antes de gerar uma avaliação.'});
@@ -341,11 +342,14 @@ app.get('/api/assessments/:id/download',auth,requirePermission(PermissionKey.DOW
 });
 app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionKey.UPLOAD_SCANS), scanUpload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
   if(!req.file)return res.status(400).json({message:'Envie o arquivo digitalizado (PDF).'});
-  const p=z.object({studentCode:z.string().min(1),studentName:z.string().optional()}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Identificação do aluno obrigatória.'});
-  const exam=await prisma.assessment.findUnique({where:{id:req.params.id},include:{questions:{orderBy:{position:'asc'}}}});if(!exam)return res.status(404).json({message:'Avaliação não encontrada.'});if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(exam.status))return res.status(403).json({message:'A prova precisa estar encaminhada ao apoio.'});
+  const p=z.object({studentCode:z.string().min(1),studentName:z.string().optional()}).safeParse(req.body);
+  if(!p.success){await unlinkQuietly(req.file.path);return res.status(400).json({message:'Identificação do aluno obrigatória.'});}
+  const exam=await prisma.assessment.findUnique({where:{id:req.params.id},include:{questions:{orderBy:{position:'asc'}}}});
+  if(!exam){await unlinkQuietly(req.file.path);return res.status(404).json({message:'Avaliação não encontrada.'});}
+  if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(exam.status)){await unlinkQuietly(req.file.path);return res.status(403).json({message:'A prova precisa estar encaminhada ao apoio.'});}
   let transcriptionText:string|null=null;let status:'OCR_REVIEW'|'NEEDS_REVIEW'='NEEDS_REVIEW';let engine='local-ocr-tesseract-por';
   const settings=await prisma.systemSetting.findUnique({where:{id:'main'},select:{localOcrEnabled:true}});
-  try{transcriptionText=await extractDocumentText(req.file.path,settings?.localOcrEnabled??localOcrEnabled());if(transcriptionText)status='OCR_REVIEW';}catch(error){console.error('Falha no OCR local:',error);engine='local-ocr-failed';}
+  try{transcriptionText=await extractDocumentText(req.file.path,settings?.localOcrEnabled??config.localOcrEnabled);if(transcriptionText)status='OCR_REVIEW';}catch(error){console.error('Falha no OCR local:',error);engine='local-ocr-failed';}
   const segmentedAnswers=transcriptionText?segmentAnswersByQuestion(transcriptionText,exam.questions):{};
   const submission=await prisma.submission.create({data:{...p.data,filePath:req.file.filename,fileName:req.file.originalname,mimeType:req.file.mimetype,assessmentId:req.params.id,transcriptionText,status,processingEngine:engine,processedAt:new Date(),answers:{create:exam.questions.map(question=>({questionId:question.id,transcribedText:segmentedAnswers[question.id]||undefined,needsHumanReview:true}))}},include:{answers:true}});
   res.status(201).json(submission);
@@ -367,7 +371,7 @@ app.delete('/api/submissions/:id',auth,allow(Role.ADMIN),async(req,res)=>{
 app.get('/api/submissions/:id/scan',auth,requirePermission(PermissionKey.VIEW_SUBMISSIONS),async(req:AuthRequest,res)=>{const sub=await prisma.submission.findUnique({where:{id:req.params.id}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});const safeFile=resolveUploadPath(sub.filePath);if(!safeFile)return res.status(404).json({message:'Arquivo da digitalização não encontrado.'});res.type(sub.mimeType||'application/pdf').sendFile(safeFile,error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo da digitalização não encontrado.'});});});
 app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),requirePermission(PermissionKey.USE_AI),async(req:AuthRequest,res)=>{
   const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{professor:true}},answers:{include:{question:{include:{options:true}}}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});if(sub.status==='GRADED')return res.status(409).json({message:'A avaliação já foi corrigida e finalizada.'});
-  const provider=configuredAiProvider();if(provider==='none')return res.status(503).json({message:'Sugestões de IA estão desativadas. Nenhuma resposta foi enviada externamente.'});if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado.'});const apiKey=process.env.OPENAI_API_KEY?.trim();const model=process.env.AI_MODEL?.trim();if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL no servidor.'});
+  const provider=config.aiProvider;if(provider==='none')return res.status(503).json({message:'Sugestões de IA estão desativadas. Nenhuma resposta foi enviada externamente.'});if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado.'});const apiKey=config.openAiApiKey;const model=config.aiModel;if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL no servidor.'});
   const unanswered=sub.answers.filter(answer=>!answer.transcribedText?.trim());if(unanswered.length)return res.status(400).json({message:'Transcreva as respostas por questão antes de solicitar sugestões de correção.'});
   try{const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:answer.question.points,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:answer.transcribedText||''}))});
     if(suggestions.length!==sub.answers.length||suggestions.some(s=>!sub.answers.some(answer=>answer.id===s.answerId)))return res.status(502).json({message:'A IA não retornou uma sugestão para cada resposta. Nenhuma sugestão foi salva.'});
@@ -385,5 +389,14 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
   const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true}}}});res.json(updated);
 });
 
-app.use((err:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{ console.error(err); res.status(500).json({message:'Erro interno. Consulte os logs da aplicação.'}); });
+app.use((err:unknown,req:express.Request,res:express.Response,_next:express.NextFunction)=>{
+  console.error('[erro]',req.method,req.path,err);
+  if(res.headersSent)return;
+  if(err instanceof z.ZodError)return res.status(400).json({message:'Dados inválidos.',issues:err.issues});
+  if(err instanceof multer.MulterError){
+    const message=err.code==='LIMIT_FILE_SIZE'?'O arquivo excede o tamanho máximo permitido.':'Falha no envio do arquivo.';
+    return res.status(400).json({message});
+  }
+  res.status(500).json({message:'Erro interno. Tente novamente.'});
+});
 app.listen(PORT,'127.0.0.1',()=>console.log(`PIAA API disponível em http://localhost:${PORT}`));

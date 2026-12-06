@@ -14,7 +14,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 
 - [x] **P0-01** `(P0 · M)` — Testar instalação do zero em ambiente limpo Linux + PostgreSQL Docker + seeds *(validado em clone limpo)*
 - [x] **P0-02** `(P0 · P)` — Corrigir passo a passo do `README.md`, adicionar script `prisma:deploy`, `.nvmrc` e `engines`
-- [ ] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
+- [x] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
 - [ ] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
 - [ ] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
 - [ ] **P0-06** `(P0 · P)` — Limpar contradições, senhas expostas e caminhos locais da documentação (`DOC-01` a `DOC-09`)
@@ -94,7 +94,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **SEG-09** `(P1 · M)` — Tabela imutável `AuditLog` para ações críticas e painel de auditoria exclusivo para `ADMIN`
 - [ ] **SEG-10** `(P1 · M)` — Política LGPD de retenção automática de scans (`scanRetentionDays`), exportação de dados do titular e aviso de privacidade
 - [ ] **SEG-11** `(P2 · P)` — Empacotar fontes localmente (`@fontsource/dm-sans` e `@fontsource/manrope`) removendo dependência do Google Fonts
-- [ ] **SEG-12** `(P1 · P)` — Validação centralizada de variáveis de ambiente na inicialização (`server/src/config.ts` com Zod)
+- [x] **SEG-12** `(P1 · P)` — Validação centralizada de variáveis de ambiente na inicialização (`server/src/config.ts` com Zod)
 
 ---
 

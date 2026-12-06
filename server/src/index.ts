@@ -1,0 +1,369 @@
+import dotenv from 'dotenv';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import bcrypt from 'bcryptjs';
+import jwt from 'jsonwebtoken';
+import multer from 'multer';
+import path from 'node:path';
+import fs from 'node:fs';
+import { PrismaClient, Role, AssessmentStatus, QuestionType, PermissionKey } from '@prisma/client';
+import { z } from 'zod';
+import PDFDocument from 'pdfkit';
+import { configuredAiProvider, extractDocumentText, localOcrEnabled } from './services/documents.js';
+import { generateQuestionsFromMaterials, suggestAnswerGrades } from './services/assessment-generator.js';
+import { segmentAnswersByQuestion } from './services/answer-segmentation.js';
+import { parseAssessmentText } from './services/assessment-import.js';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS } from './services/permissions.js';
+
+const envFile=path.resolve(process.cwd(),fs.existsSync(path.resolve(process.cwd(),'server/.env'))?'server/.env':'.env');
+dotenv.config({path:envFile});
+const app = express();
+const prisma = new PrismaClient();
+const PORT = Number(process.env.PORT || 3333);
+const JWT_SECRET = process.env.JWT_SECRET || 'development-only-change-me';
+const adminImpersonationEnabled = process.env.PIAA_ENABLE_ADMIN_IMPERSONATION === 'true' && process.env.NODE_ENV !== 'production';
+const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
+fs.mkdirSync(uploadDir, { recursive: true });
+app.use(helmet());
+app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
+app.use(express.json({ limit: '2mb' }));
+app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }) as unknown as express.RequestHandler);
+
+interface AuthRequest extends express.Request { user?: { id: string; role: Role; impersonatedBy?: string } }
+const auth = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  if (!token) return res.status(401).json({ message: 'Autenticação necessária.' });
+  try { const payload=jwt.verify(token, JWT_SECRET) as { id: string; impersonatedBy?: string };const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});if(payload.impersonatedBy){const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});}req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};next(); }
+  catch { return res.status(401).json({ message: 'Sessão inválida ou expirada.' }); }
+};
+const allow = (...roles: Role[]) => (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
+  if (!req.user || !roles.includes(req.user.role)) return res.status(403).json({ message: 'Você não tem permissão para esta operação.' });
+  next();
+};
+async function userHasPermission(role:Role,permission:PermissionKey):Promise<boolean>{
+  if(role===Role.ADMIN)return true;
+  const saved=await prisma.rolePermission.findUnique({where:{role_permission:{role,permission}},select:{enabled:true}});
+  return saved?.enabled??DEFAULT_ROLE_PERMISSIONS[role].includes(permission);
+}
+async function permissionsFor(role:Role):Promise<PermissionKey[]>{
+  if(role===Role.ADMIN)return Object.values(PermissionKey);
+  const saved=await prisma.rolePermission.findMany({where:{role},select:{permission:true,enabled:true}});
+  if(!saved.length)return DEFAULT_ROLE_PERMISSIONS[role];
+  return saved.filter(item=>item.enabled).map(item=>item.permission);
+}
+const requirePermission=(permission:PermissionKey):express.RequestHandler=>(req:AuthRequest,res,next)=>{
+  if(!req.user)return res.status(401).json({message:'Autenticação necessária.'});
+  userHasPermission(req.user.role,permission).then(allowed=>allowed?next():res.status(403).json({message:'Seu perfil não tem permissão para esta operação.'})).catch(next);
+};
+const requireAnyPermission=(...permissions:PermissionKey[]):express.RequestHandler=>(req:AuthRequest,res,next)=>{
+  if(!req.user)return res.status(401).json({message:'Autenticação necessária.'});
+  Promise.all(permissions.map(permission=>userHasPermission(req.user!.role,permission))).then(results=>results.some(Boolean)?next():res.status(403).json({message:'Seu perfil não tem permissão para esta operação.'})).catch(next);
+};
+const storage = multer.diskStorage({ destination: uploadDir, filename: (_req, file, cb) => cb(null, `${Date.now()}-${Math.round(Math.random()*1e9)}${path.extname(file.originalname).toLowerCase()}`) });
+const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 }, fileFilter: (_req, file, cb) => {
+  const allowed = ['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document','application/vnd.openxmlformats-officedocument.presentationml.presentation'];
+  cb(null, allowed.includes(file.mimetype));
+} });
+const scanUpload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (_req,file,cb) => cb(null,file.mimetype==='application/pdf') });
+
+app.get('/api/health', (_req,res) => res.json({ status:'ok', service:'PIAA API' }));
+app.get('/api/ai/status',auth,requirePermission(PermissionKey.USE_AI),(_req,res)=>res.json({provider:configuredAiProvider(),enabled:configuredAiProvider()==='openai'&&Boolean(process.env.OPENAI_API_KEY?.trim()&&process.env.AI_MODEL?.trim())}));
+app.get('/api/admin/settings',auth,allow(Role.ADMIN),async(_req,res)=>{
+  const [settings,database]=await Promise.all([
+    prisma.systemSetting.upsert({where:{id:'main'},create:{localOcrEnabled:localOcrEnabled()},update:{}}),
+    prisma.$queryRaw`SELECT 1 AS connected`,
+  ]);
+  const provider=configuredAiProvider();const aiEnabled=provider==='openai'&&Boolean(process.env.OPENAI_API_KEY?.trim()&&process.env.AI_MODEL?.trim());
+  res.json({settings,services:{api:'online',database:Array.isArray(database)?'connected':'unavailable',localOcr:settings.localOcrEnabled?'enabled':'disabled',ai:{provider,enabled:aiEnabled}}});
+});
+app.put('/api/admin/settings',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+  const p=z.object({institutionName:z.string().trim().min(2).max(120),defaultSemester:z.string().trim().min(1).max(20),defaultYear:z.number().int().min(2000).max(2200),localOcrEnabled:z.boolean()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Revise o nome da instituição, semestre, ano e estado do OCR.'});
+  const settings=await prisma.systemSetting.upsert({where:{id:'main'},create:{...p.data,updatedById:req.user!.id},update:{...p.data,updatedById:req.user!.id}});res.json(settings);
+});
+app.post('/api/auth/login', async (req,res) => {
+  try {
+    const parsed = z.object({ email:z.string().trim().min(1).max(254), password:z.string().min(1) }).safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message:'Informe o login e a senha.' });
+    const identifier = parsed.data.email.toLowerCase();
+    const email = identifier.includes('@') ? identifier : `${identifier}@piaa.local`;
+    const user = await prisma.user.findUnique({ where:{ email } });
+    if (!user || !user.active || !(await bcrypt.compare(parsed.data.password,user.passwordHash))) return res.status(401).json({ message:'Login ou senha inválidos.' });
+    const token = jwt.sign({ id:user.id, role:user.role }, JWT_SECRET, { expiresIn:'8h' });
+  res.json({ token, user:{ id:user.id, name:user.name, email:user.email, role:user.role, permissions:await permissionsFor(user.role), impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN } });
+  } catch (error) {
+    console.error('Falha ao validar login:', error);
+    res.status(503).json({ message:'Não foi possível validar o login. Confira se o PostgreSQL está ativo.' });
+  }
+});
+app.get('/api/auth/me', auth, async (req:AuthRequest,res) => {
+  const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true} });
+  const administrator=req.user!.impersonatedBy?await prisma.user.findUnique({where:{id:req.user!.impersonatedBy},select:{id:true,name:true}}):null;
+  res.json(user?{...user,permissions:await permissionsFor(user.role),impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN,...(administrator?{impersonatedBy:administrator}:{})}:null);
+});
+
+app.post('/api/admin/impersonate/:id',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+  if(!adminImpersonationEnabled)return res.status(404).json({message:'A visualização temporária de perfis está desativada neste ambiente.'});
+  if(req.user!.impersonatedBy)return res.status(403).json({message:'Encerre a visualização atual antes de trocar de perfil.'});
+  const target=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,name:true,email:true,role:true,active:true}});
+  if(!target||!target.active)return res.status(404).json({message:'Usuário ativo não encontrado.'});
+  if(target.role===Role.ADMIN)return res.status(400).json({message:'Escolha uma conta de outro perfil para a visualização.'});
+  const token=jwt.sign({id:target.id,role:target.role,impersonatedBy:req.user!.id},JWT_SECRET,{expiresIn:'30m'});
+  console.info(`Visualização temporária: ADMIN ${req.user!.id} como ${target.role} ${target.id}`);
+  res.json({token,user:{id:target.id,name:target.name,email:target.email,role:target.role,permissions:await permissionsFor(target.role),impersonatedBy:req.user!.id}});
+});
+
+app.get('/api/admin/permissions',auth,allow(Role.ADMIN),async(_req,res)=>{
+  const roles=[Role.PROFESSOR,Role.APOIO,Role.COORDENADOR,Role.STUDENT];
+  const data=await Promise.all(roles.map(async role=>({role,label:ROLE_LABELS[role],editable:role!==Role.STUDENT,permissions:await permissionsFor(role)})));
+  res.json({catalog:PERMISSION_CATALOG,roles:data,adminFixed:true});
+});
+app.put('/api/admin/permissions',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+  const parsed=z.object({role:z.enum([Role.PROFESSOR,Role.APOIO,Role.COORDENADOR]),permissions:z.array(z.nativeEnum(PermissionKey)).max(PERMISSION_CATALOG.length)}).refine(value=>new Set(value.permissions).size===value.permissions.length).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({message:'Perfil ou lista de permissões inválida.'});
+  const enabled=new Set(parsed.data.permissions);const dependencies:[PermissionKey,PermissionKey[]][]=[
+    [PermissionKey.MANAGE_MATERIALS,[PermissionKey.VIEW_MATERIALS]],
+    [PermissionKey.CREATE_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS,PermissionKey.VIEW_MATERIALS]],
+    [PermissionKey.REVIEW_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS]],
+    [PermissionKey.SEND_TO_SUPPORT,[PermissionKey.VIEW_ASSESSMENTS]],
+    [PermissionKey.DOWNLOAD_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS]],
+    [PermissionKey.UPLOAD_SCANS,[PermissionKey.VIEW_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS]],
+    [PermissionKey.REVIEW_ANSWERS,[PermissionKey.VIEW_SUBMISSIONS]],
+    [PermissionKey.MANAGE_COURSES,[PermissionKey.VIEW_MATERIALS]],
+  ];
+  const missing=dependencies.find(([permission,requires])=>enabled.has(permission)&&requires.some(required=>!enabled.has(required)));
+  if(missing)return res.status(400).json({message:`A permissão ${missing[0]} depende de: ${missing[1].join(', ')}.`});
+  if(enabled.has(PermissionKey.USE_AI)&&!enabled.has(PermissionKey.CREATE_ASSESSMENTS)&&!enabled.has(PermissionKey.REVIEW_ANSWERS))return res.status(400).json({message:'Solicitar recursos de IA depende de criar avaliações ou revisar respostas.'});
+  const rows=PERMISSION_CATALOG.map(item=>({role:parsed.data.role,permission:item.key,enabled:enabled.has(item.key),updatedById:req.user!.id,updatedAt:new Date()}));
+  await prisma.$transaction([prisma.rolePermission.deleteMany({where:{role:parsed.data.role}}),prisma.rolePermission.createMany({data:rows})]);
+  res.json({role:parsed.data.role,permissions:parsed.data.permissions});
+});
+
+app.get('/api/users', auth, allow(Role.ADMIN), async (_req,res) => {
+  try {
+    res.json(await prisma.user.findMany({
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+      orderBy:[{active:'desc'},{name:'asc'}],
+    }));
+  } catch (error) {
+    console.error('Falha ao listar usuários:', error);
+    res.status(500).json({message:'Não foi possível carregar os usuários.'});
+  }
+});
+app.post('/api/users', auth, allow(Role.ADMIN), async (req,res) => {
+  const parsed=z.object({
+    name:z.string().trim().min(2).max(120),
+    email:z.string().trim().email().max(254),
+    password:z.string().min(8).max(100),
+    role:z.nativeEnum(Role),
+  }).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({message:'Informe nome, e-mail, senha com pelo menos 8 caracteres e perfil.'});
+  try {
+    const {password,email,...fields}=parsed.data;
+    const created=await prisma.user.create({
+      data:{...fields,email:email.toLowerCase(),passwordHash:await bcrypt.hash(password,12)},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+    });
+    res.status(201).json(created);
+  } catch(error) {
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe um usuário com esse e-mail.'});
+    console.error('Falha ao criar usuário:', error);
+    res.status(500).json({message:'Não foi possível criar o usuário.'});
+  }
+});
+app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res) => {
+  const parsed=z.object({
+    name:z.string().trim().min(2).max(120).optional(),
+    email:z.string().trim().email().max(254).optional(),
+    password:z.string().min(8).max(100).optional(),
+    role:z.nativeEnum(Role).optional(),
+    active:z.boolean().optional(),
+  }).refine(data=>Object.keys(data).length>0).safeParse(req.body);
+  if(!parsed.success)return res.status(400).json({message:'Nenhuma alteração válida foi informada.'});
+  if(req.params.id===req.user!.id&&(parsed.data.active===false||(parsed.data.role!==undefined&&parsed.data.role!==Role.ADMIN))) {
+    return res.status(400).json({message:'Não é possível desativar ou remover seu próprio perfil de administrador.'});
+  }
+  const {password,email,...fields}=parsed.data;
+  try {
+    const updated=await prisma.user.update({
+      where:{id:req.params.id},
+      data:{...fields,...(email?{email:email.toLowerCase()}:{}),...(password?{passwordHash:await bcrypt.hash(password,12)}:{})},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+    });
+    res.json(updated);
+  } catch(error) {
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe um usuário com esse e-mail.'});
+    if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Usuário não encontrado.'});
+    console.error('Falha ao atualizar usuário:', error);
+    res.status(500).json({message:'Não foi possível atualizar o usuário.'});
+  }
+});
+app.delete('/api/users/:id',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+  if(req.params.id===req.user!.id)return res.status(400).json({message:'Não é possível excluir o próprio acesso.'});
+  const target=await prisma.user.findUnique({where:{id:req.params.id},include:{_count:{select:{contents:true,assessments:true}}}});if(!target)return res.status(404).json({message:'Usuário não encontrado.'});
+  if(target._count.contents||target._count.assessments){const disabled=await prisma.user.update({where:{id:target.id},data:{active:false},select:{id:true,name:true,active:true}});return res.json({deleted:false,deactivated:true,user:disabled,message:'A conta foi desativada para preservar materiais e avaliações associados.'});}
+  await prisma.user.delete({where:{id:target.id}});return res.json({deleted:true,deactivated:false,message:'Usuário removido.'});
+});
+
+app.get('/api/dashboard', auth, requirePermission(PermissionKey.VIEW_DASHBOARD), async (_req,res) => {
+  const [courses,subjects,contents,assessments,pending] = await Promise.all([
+    prisma.course.count(), prisma.subject.count(), prisma.content.count(), prisma.assessment.count(),
+    prisma.assessment.count({where:{status:AssessmentStatus.PENDING_REVIEW}})
+  ]);
+  res.json({ courses, subjects, contents, assessments, pending });
+});
+app.get('/api/courses', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.course.findMany({include:{periods:true,subjects:true},orderBy:{name:'asc'}})));
+app.post('/api/courses', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().min(2)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Nome inválido.'});
+  try { res.status(201).json(await prisma.course.create({data:p.data})); } catch { res.status(409).json({message:'Já existe um curso com esse nome.'}); }
+});
+app.get('/api/subjects', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.subject.findMany({include:{course:true,period:true},orderBy:{name:'asc'}})));
+app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().min(2),courseId:z.string(),periodId:z.string()}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Dados da disciplina inválidos.'});
+  res.status(201).json(await prisma.subject.create({data:p.data}));
+});
+app.get('/api/contents', auth, requirePermission(PermissionKey.VIEW_MATERIALS), async (req:AuthRequest,res) => {
+  const items=await prisma.content.findMany({where:req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{},include:{subject:{include:{course:true,period:true}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
+  res.json(items.map(({filePath,...item})=>({...item,hasFile:Boolean(filePath)})));
+});
+app.get('/api/contents/:id/file',auth,requirePermission(PermissionKey.VIEW_MATERIALS),async(req:AuthRequest,res)=>{
+  const item=await prisma.content.findUnique({where:{id:req.params.id}});
+  if(!item?.filePath)return res.status(404).json({message:'Este material não tem arquivo disponível.'});
+  if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Acesso negado.'});
+  res.type(item.mimeType||'application/octet-stream').setHeader('Content-Disposition',`inline; filename="${path.basename(item.fileName||'material').replace(/[\r\n"\\]/g,'_')}"`);
+  res.sendFile(path.resolve(uploadDir,item.filePath),error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo do material não encontrado.'});});
+});
+app.delete('/api/contents/:id',auth,requirePermission(PermissionKey.MANAGE_MATERIALS),async(req:AuthRequest,res)=>{
+  const item=await prisma.content.findUnique({where:{id:req.params.id}});
+  if(!item)return res.status(404).json({message:'Material não encontrado.'});
+  if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Você só pode remover materiais cadastrados por você.'});
+  await prisma.content.delete({where:{id:item.id}});
+  if(item.filePath)await fs.promises.unlink(path.resolve(uploadDir,item.filePath)).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo do material:',error);});
+  res.json({deleted:true,message:'Material removido.'});
+});
+app.post('/api/contents', auth, requirePermission(PermissionKey.MANAGE_MATERIALS), upload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
+  const p=z.object({title:z.string().min(2),description:z.string().optional(),subjectId:z.string()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Título e disciplina são obrigatórios.'});
+  let extractedText:string|undefined; let extractionStatus:'PENDING'|'PROCESSED'|'FAILED'='PENDING'; let extractionError:string|undefined;
+  if(req.file)try { extractedText=await extractDocumentText(req.file.path); extractionStatus=extractedText?'PROCESSED':'FAILED'; if(!extractedText)extractionError='Nenhum texto foi encontrado no documento.'; }
+  catch(error){ extractionStatus='FAILED'; extractionError=error instanceof Error?error.message:'Falha ao extrair texto'; }
+  const item=await prisma.content.create({data:{...p.data,professorId:req.user!.id,fileName:req.file?.originalname,filePath:req.file?.filename,mimeType:req.file?.mimetype,...(req.file?{extractedText,extractionStatus,extractionError,extractedAt:extractedText?new Date():undefined}:{})}});
+  res.status(201).json(item);
+});
+app.get('/api/assessments', auth, requirePermission(PermissionKey.VIEW_ASSESSMENTS), async (req:AuthRequest,res) => {
+  // Avaliações são visíveis a todos os professores com VIEW_ASSESSMENTS;
+  // o perfil pode trabalhar em conjunto com coordenação e apoio no mesmo fluxo.
+  const items=await prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
+  res.json(items.map(item=>({...item,questions:item.questions.map(question=>req.user!.role===Role.ADMIN||req.user!.role===Role.PROFESSOR?question:{...question,answerKey:null,rubric:null,options:question.options.map(({isCorrect,...option})=>option)})})));
+});
+app.delete('/api/assessments/:id',auth,allow(Role.ADMIN),async(req,res)=>{
+  const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{_count:{select:{submissions:true}}}});
+  if(!item)return res.status(404).json({message:'Avaliação não encontrada.'});
+  if(item._count.submissions>0)return res.status(409).json({message:'Esta avaliação já tem provas digitalizadas. Remova ou arquive os registros vinculados antes de qualquer exclusão.'});
+  await prisma.assessment.delete({where:{id:item.id}});
+  res.json({deleted:true,message:'Avaliação removida.'});
+});
+app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), async (req:AuthRequest,res) => {
+  const p=z.object({title:z.string().min(3),subjectId:z.string(),semester:z.string(),year:z.coerce.number().int(),questions:z.array(z.object({statement:z.string().min(5),type:z.nativeEnum(QuestionType),points:z.number().positive(),answerKey:z.string().optional(),rubric:z.string().optional(),options:z.array(z.object({text:z.string(),isCorrect:z.boolean()})).optional()})).min(1)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Revise os dados e inclua pelo menos uma questão.'});
+  const {questions,...data}=p.data;
+  const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},select:{id:true}});
+  const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
+  res.status(201).json(assessment);
+});
+app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_ASSESSMENTS),upload.single('file') as unknown as express.RequestHandler,async(req:AuthRequest,res)=>{
+  if(!req.file)return res.status(400).json({message:'Selecione um arquivo PDF, DOCX ou PPTX para importar.'});
+  try{
+    const text=await extractDocumentText(req.file.path,localOcrEnabled());
+    const questions=parseAssessmentText(text);
+    if(!questions.length)return res.status(422).json({message:'Não encontrei questões nesse arquivo. Use questões numeradas (1., 2.) e alternativas no formato A), B), C) e D).'});
+    res.json({fileName:req.file.originalname,questions});
+  }catch(error){
+    console.error('Falha ao importar avaliação:',error);
+    res.status(422).json({message:'Não consegui ler esse arquivo. Verifique se ele está íntegro e contém texto legível.'});
+  }finally{
+    await fs.promises.unlink(req.file.path).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível limpar o arquivo importado:',error);});
+  }
+});
+app.post('/api/assessments/generate', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), requirePermission(PermissionKey.USE_AI), async (req:AuthRequest,res) => {
+  const p=z.object({title:z.string().trim().min(3).max(150),subjectId:z.string(),semester:z.string().min(1).max(20),year:z.number().int().min(2000).max(2200),objectiveCount:z.number().int().min(0).max(30),essayCount:z.number().int().min(0).max(30)}).refine(value=>value.objectiveCount+value.essayCount>0&&value.objectiveCount+value.essayCount<=30).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe título, disciplina, semestre, ano e uma quantidade válida de questões (1 a 30).'});
+  const provider=configuredAiProvider();if(provider==='none')return res.status(503).json({message:'Geração automática desativada. Nenhum material é enviado externamente enquanto AI_PROVIDER=none.'});
+  if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado. Opções nesta versão: none ou openai.'});
+  const apiKey=process.env.OPENAI_API_KEY?.trim();const model=process.env.AI_MODEL?.trim();if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL em server/.env para habilitar geração externa.'});
+  const subject=await prisma.subject.findUnique({where:{id:p.data.subjectId},include:{course:true,period:true}});if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
+  const sourceRecords=await prisma.content.findMany({where:{subjectId:subject.id,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},orderBy:{createdAt:'desc'},take:20,select:{id:true,title:true,extractedText:true}});
+  if(!sourceRecords.length)return res.status(400).json({message:'Cadastre materiais com texto extraído para esta disciplina antes de gerar uma avaliação.'});
+  let remaining=120_000;const sources=sourceRecords.map(source=>{const text=(source.extractedText||'').slice(0,remaining);remaining-=text.length;return {id:source.id,title:source.title,text};}).filter(source=>source.text.length>0);
+  try{
+    const questions=await generateQuestionsFromMaterials({model,apiKey,title:p.data.title,semester:p.data.semester,course:subject.course.name,subject:subject.name,objectiveCount:p.data.objectiveCount,essayCount:p.data.essayCount,sources});
+    const assessment=await prisma.assessment.create({data:{title:p.data.title,subjectId:subject.id,semester:p.data.semester,year:p.data.year,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,generationProvider:provider,generationModel:model,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((question,position)=>({statement:question.statement,type:question.type,points:question.points,position,answerKey:question.answerKey||undefined,rubric:question.rubric||undefined,options:{create:question.options}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
+    return res.status(201).json(assessment);
+  }catch(error){console.error('Falha na geração assistida:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível gerar a avaliação. Revise o material ou a configuração do provedor.'});}
+});
+app.patch('/api/assessments/:id/status', auth, async (req:AuthRequest,res) => {
+  const p=z.object({status:z.nativeEnum(AssessmentStatus)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Status inválido.'});
+  const requiredPermission=new Set<AssessmentStatus>([AssessmentStatus.DRAFT,AssessmentStatus.PENDING_REVIEW,AssessmentStatus.APPROVED]).has(p.data.status)?PermissionKey.REVIEW_ASSESSMENTS:PermissionKey.SEND_TO_SUPPORT;
+  if(!await userHasPermission(req.user!.role,requiredPermission))return res.status(403).json({message:'Seu perfil não tem permissão para esta mudança de etapa.'});
+  const current=await prisma.assessment.findUnique({where:{id:req.params.id}}); if(!current)return res.status(404).json({message:'Avaliação não encontrada.'});
+  const transitions:Record<string,string[]>={DRAFT:['PENDING_REVIEW'],PENDING_REVIEW:['APPROVED','DRAFT'],APPROVED:['SENT_TO_SUPPORT','PENDING_REVIEW'],SENT_TO_SUPPORT:['COMPLETED','APPROVED'],COMPLETED:[]};
+  if(!transitions[current.status].includes(p.data.status))return res.status(409).json({message:'Esta mudança de etapa não é permitida.'});
+  res.json(await prisma.assessment.update({where:{id:req.params.id},data:{status:p.data.status,...(new Set<string>([AssessmentStatus.APPROVED,AssessmentStatus.PENDING_REVIEW]).has(p.data.status)?{reviewedById:req.user!.id,reviewedAt:new Date()}:{} )}}));
+});
+app.get('/api/assessments/:id/download',auth,requirePermission(PermissionKey.DOWNLOAD_ASSESSMENTS),async(req:AuthRequest,res)=>{
+  const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}}}});
+  if(!item)return res.status(404).json({message:'Avaliação não encontrada.'});
+  if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.APPROVED,AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(item.status))return res.status(403).json({message:'A prova só fica disponível ao apoio após aprovação.'});
+  res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="avaliacao-${item.id}.pdf"`);
+  const doc=new PDFDocument({margin:48});doc.pipe(res);doc.fontSize(18).text('UNIVC · PIAA',{align:'center'}).moveDown();doc.fontSize(16).text(item.title,{align:'center'});doc.moveDown();doc.fontSize(10).text(`Curso: ${item.subject.course.name}  |  Período: ${item.subject.period.label}  |  Disciplina: ${item.subject.name}`);doc.text(`Semestre: ${item.semester}/${item.year}`);doc.moveDown();
+  item.questions.forEach((q,i)=>{doc.fontSize(12).text(`${i+1}. (${q.points} pontos) ${q.statement}`,{continued:false});if(q.type==='OBJECTIVE')q.options.forEach((o,j)=>doc.fontSize(10).text(`   ${o.label||String.fromCharCode(65+j)}) ${o.text}`));else doc.fontSize(10).text('\n________________________________________________________________________________\n\n________________________________________________________________________________\n\n________________________________________________________________________________');doc.moveDown();});doc.end();
+});
+app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionKey.UPLOAD_SCANS), scanUpload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
+  if(!req.file)return res.status(400).json({message:'Envie o arquivo digitalizado (PDF).'});
+  const p=z.object({studentCode:z.string().min(1),studentName:z.string().optional()}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Identificação do aluno obrigatória.'});
+  const exam=await prisma.assessment.findUnique({where:{id:req.params.id},include:{questions:{orderBy:{position:'asc'}}}});if(!exam)return res.status(404).json({message:'Avaliação não encontrada.'});if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(exam.status))return res.status(403).json({message:'A prova precisa estar encaminhada ao apoio.'});
+  let transcriptionText:string|null=null;let status:'OCR_REVIEW'|'NEEDS_REVIEW'='NEEDS_REVIEW';let engine='local-ocr-tesseract-por';
+  const settings=await prisma.systemSetting.findUnique({where:{id:'main'},select:{localOcrEnabled:true}});
+  try{transcriptionText=await extractDocumentText(req.file.path,settings?.localOcrEnabled??localOcrEnabled());if(transcriptionText)status='OCR_REVIEW';}catch(error){console.error('Falha no OCR local:',error);engine='local-ocr-failed';}
+  const segmentedAnswers=transcriptionText?segmentAnswersByQuestion(transcriptionText,exam.questions):{};
+  const submission=await prisma.submission.create({data:{...p.data,filePath:req.file.filename,fileName:req.file.originalname,mimeType:req.file.mimetype,assessmentId:req.params.id,transcriptionText,status,processingEngine:engine,processedAt:new Date(),answers:{create:exam.questions.map(question=>({questionId:question.id,transcribedText:segmentedAnswers[question.id]||undefined,needsHumanReview:true}))}},include:{answers:true}});
+  res.status(201).json(submission);
+});
+app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIONS), async (req:AuthRequest,res) => {
+  const items=await prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}}}}},orderBy:{createdAt:'desc'}});
+  const canSeeAnswerKey=req.user!.role===Role.ADMIN||req.user!.role===Role.PROFESSOR;
+  const protectQuestion=(question:any)=>canSeeAnswerKey?question:{...question,answerKey:null,rubric:null,options:question.options?.map(({isCorrect,...option}:any)=>option)};
+  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(protectQuestion)},answers:item.answers.map(answer=>({...answer,question:protectQuestion(answer.question)}))})));
+});
+app.delete('/api/submissions/:id',auth,allow(Role.ADMIN),async(req,res)=>{
+  const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});
+  if(!item)return res.status(404).json({message:'Prova digitalizada não encontrada.'});
+  await prisma.submission.delete({where:{id:item.id}});
+  await fs.promises.unlink(path.resolve(uploadDir,item.filePath)).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo da prova:',error);});
+  res.json({deleted:true,message:'Prova digitalizada e respostas associadas removidas.'});
+});
+app.get('/api/submissions/:id/scan',auth,requirePermission(PermissionKey.VIEW_SUBMISSIONS),async(req:AuthRequest,res)=>{const sub=await prisma.submission.findUnique({where:{id:req.params.id}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});res.type(sub.mimeType||'application/pdf').sendFile(path.resolve(uploadDir,sub.filePath));});
+app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),requirePermission(PermissionKey.USE_AI),async(req:AuthRequest,res)=>{
+  const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{professor:true}},answers:{include:{question:{include:{options:true}}}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});if(sub.status==='GRADED')return res.status(409).json({message:'A avaliação já foi corrigida e finalizada.'});
+  const provider=configuredAiProvider();if(provider==='none')return res.status(503).json({message:'Sugestões de IA estão desativadas. Nenhuma resposta foi enviada externamente.'});if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado.'});const apiKey=process.env.OPENAI_API_KEY?.trim();const model=process.env.AI_MODEL?.trim();if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL no servidor.'});
+  const unanswered=sub.answers.filter(answer=>!answer.transcribedText?.trim());if(unanswered.length)return res.status(400).json({message:'Transcreva as respostas por questão antes de solicitar sugestões de correção.'});
+  try{const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:answer.question.points,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:answer.transcribedText||''}))});
+    if(suggestions.length!==sub.answers.length||suggestions.some(s=>!sub.answers.some(answer=>answer.id===s.answerId)))return res.status(502).json({message:'A IA não retornou uma sugestão para cada resposta. Nenhuma sugestão foi salva.'});
+    for(const suggestion of suggestions){const answer=sub.answers.find(a=>a.id===suggestion.answerId)!;if(suggestion.suggestedScore>answer.question.points)return res.status(502).json({message:'O provedor retornou pontuação acima do limite. Nenhuma sugestão foi salva.'});if(suggestion.selectedOptionLabel&&!answer.question.options.some(option=>(option.label||'')===suggestion.selectedOptionLabel))return res.status(502).json({message:'O provedor retornou alternativa inexistente. Nenhuma sugestão foi salva.'});}
+    await prisma.$transaction(suggestions.map(suggestion=>prisma.answer.update({where:{id:suggestion.answerId},data:{suggestedScore:suggestion.suggestedScore,feedback:suggestion.feedback,confidence:suggestion.confidence,selectedOptionLabel:suggestion.selectedOptionLabel,needsHumanReview:true}})));
+    return res.json({suggestions,requiresHumanReview:true});
+  }catch(error){console.error('Falha nas sugestões de correção:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível sugerir as notas.'});}
+});
+app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),async(req:AuthRequest,res)=>{
+  const p=z.object({transcriptionText:z.string().optional(),answers:z.array(z.object({id:z.string(),transcribedText:z.string().optional(),awardedScore:z.number().min(0).optional(),feedback:z.string().optional(),selectedOptionLabel:z.string().optional()})).min(1)}).safeParse(req.body);if(!p.success)return res.status(400).json({message:'Dados de revisão inválidos.'});
+  const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{questions:true}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});
+  for(const answer of p.data.answers){const current=await prisma.answer.findFirst({where:{id:answer.id,submissionId:sub.id},include:{question:true}});if(!current)return res.status(400).json({message:'Uma resposta não pertence a esta prova.'});if(answer.awardedScore!==undefined&&answer.awardedScore>current.question.points)return res.status(400).json({message:'A nota não pode superar os pontos da questão.'});await prisma.answer.update({where:{id:answer.id},data:{...answer,needsHumanReview:answer.awardedScore===undefined&&current.awardedScore===null,reviewedById:req.user!.id,reviewedAt:new Date()}});}
+  if(p.data.transcriptionText!==undefined)await prisma.submission.update({where:{id:sub.id},data:{transcriptionText:p.data.transcriptionText}});
+  const answers=await prisma.answer.findMany({where:{submissionId:sub.id}});const complete=answers.every(a=>!a.needsHumanReview&&a.awardedScore!==null);const total=complete?answers.reduce((sum,a)=>sum+(a.awardedScore||0),0):null;
+  const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true}}}});res.json(updated);
+});
+
+app.use((err:unknown,_req:express.Request,res:express.Response,_next:express.NextFunction)=>{ console.error(err); res.status(500).json({message:'Erro interno. Consulte os logs da aplicação.'}); });
+app.listen(PORT,'127.0.0.1',()=>console.log(`PIAA API disponível em http://localhost:${PORT}`));

@@ -1,0 +1,15 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: piaa-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: piaa
+      POSTGRES_USER: piaa
+      POSTGRES_PASSWORD: piaa_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - piaa_data:/var/lib/postgresql/data
+volumes:
+  piaa_data:

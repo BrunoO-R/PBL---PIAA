@@ -1,7 +1,7 @@
 # Relatório Técnico e Funcional Completo — PIAA (Plataforma Integrada de Avaliação Acadêmica)
 
 > [!NOTE]
-> Este relatório foi produzido após auditoria linha a linha de todos os arquivos do repositório (`/home/gabriel/dev/PBL---PIAA`), incluindo front-end React/TypeScript/CSS, back-end Express/Prisma/serviços, todas as 5 migrações SQL, scripts de seed, infraestrutura Docker, dependências e testes ponta a ponta executados em ambiente local ativo.
+> Este relatório foi produzido após auditoria linha a linha de todos os arquivos do repositório, incluindo front-end React/TypeScript/CSS, back-end Express/Prisma/serviços, todas as 5 migrações SQL, scripts de seed, infraestrutura Docker, dependências e testes ponta a ponta executados em ambiente local ativo.
 
 ---
 
@@ -25,36 +25,36 @@ O **PIAA (Plataforma Integrada de Avaliação Acadêmica)** é uma aplicação w
 | **Back-end** | Node.js (runtime testado `v24.11.1`), Express `^4.21.2`, TypeScript `5.7.3`, `tsx ^4.19.2`, Zod `^3.24.1` |
 | **Banco de Dados e ORM** | PostgreSQL `16-alpine` (Docker), Prisma CLI e `@prisma/client ^6.19.3` |
 | **Autenticação e Segurança** | `jsonwebtoken ^9.0.2` (HS256), `bcryptjs ^2.4.3` (custo 12), `helmet ^8.0.0`, `cors ^2.8.5`, `express-rate-limit ^7.5.0` |
-| **Uploads, PDF e OCR** | `multer ^1.4.5-lts.1`, `pdfkit 0.21.0`, `officeparser 8.9.0`, `tesseract.js` (via officeparser) + `@tesseract.js-data/por 1.0.0` (idioma PT-BR 100% offline) |
+| **Uploads, PDF e OCR** | `multer 1.4.5-lts.2` (declarado `^1.4.5-lts.1`), `pdfkit 0.21.0`, `officeparser 8.9.0`, `tesseract.js` (via officeparser) + `@tesseract.js-data/por 1.0.0` (idioma PT-BR 100% offline) |
 | **IA Externa (Opcional)** | Integração HTTP nativa (`fetch`) com **OpenAI Responses API** (`https://api.openai.com/v1/responses`), desligada por padrão (`AI_PROVIDER=none`) |
 
 ### 1.2 Mapa Completo de Arquivos do Repositório
 
 - **Raiz**:
-  - [package.json](file:///home/gabriel/dev/PBL---PIAA/package.json) — workspaces e scripts globais (`dev`, `dev:server`, `dev:client`, `build`).
-  - [docker-compose.yml](file:///home/gabriel/dev/PBL---PIAA/docker-compose.yml) — container `piaa-postgres` (`postgres:16-alpine`) com volume persistente `piaa_data`.
-  - [README.md](file:///home/gabriel/dev/PBL---PIAA/README.md), [ARCHITECTURE.md](file:///home/gabriel/dev/PBL---PIAA/ARCHITECTURE.md), [RELATORIO-ANALISE.md](file:///home/gabriel/dev/PBL---PIAA/RELATORIO-ANALISE.md) — documentação funcional e histórico técnico.
-  - [.gitignore](file:///home/gabriel/dev/PBL---PIAA/.gitignore) — ignora `node_modules`, `.env*`, `dist` e `server/uploads/*`.
+  - [package.json](./package.json) — workspaces e scripts globais (`dev`, `dev:server`, `dev:client`, `build`).
+  - [docker-compose.yml](./docker-compose.yml) — container `piaa-postgres` (`postgres:16-alpine`) com volume persistente `piaa_data`.
+  - [README.md](./README.md), [ARCHITECTURE.md](./ARCHITECTURE.md), [RELATORIO-ANALISE.md](./RELATORIO-ANALISE.md) — documentação funcional e histórico técnico.
+  - [.gitignore](./.gitignore) — ignora `node_modules`, `.env*`, `dist` e `server/uploads/*`.
   - `output/pdf/piaa-prova-respondida-teste-digitalizacao.pdf` — PDF de exemplo para teste de digitalização/upload.
 - **Back-end (`server/`)**:
-  - [server/src/index.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/index.ts) — servidor Express, middlewares de segurança, autenticação/RBAC e todas as 29 rotas REST.
-  - [server/src/services/documents.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/documents.ts) — extração de texto (PDF/DOCX/PPTX) e OCR local em português.
-  - [server/src/services/assessment-import.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/assessment-import.ts) — parser de provas importadas para extrair questões, alternativas e gabarito.
-  - [server/src/services/answer-segmentation.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/answer-segmentation.ts) — segmentação heurística de transcrições OCR por questão.
-  - [server/src/services/assessment-generator.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/assessment-generator.ts) — cliente OpenAI Responses API com JSON Schema estrito para geração de questões e sugestões de correção.
-  - [server/src/services/permissions.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/permissions.ts) — catálogo das 13 permissões e permissões padrão por perfil.
-  - [server/prisma/schema.prisma](file:///home/gabriel/dev/PBL---PIAA/server/prisma/schema.prisma) — 12 modelos, 6 enums e 5 migrações incrementais em `server/prisma/migrations/`.
-  - [server/prisma/seed.ts](file:///home/gabriel/dev/PBL---PIAA/server/prisma/seed.ts) e [server/prisma/seed-demo.ts](file:///home/gabriel/dev/PBL---PIAA/server/prisma/seed-demo.ts) — carga inicial e dados demonstrativos com PDFs sintéticos.
+  - [server/src/index.ts](./server/src/index.ts) — servidor Express, middlewares de segurança, autenticação/RBAC e todas as 35 rotas REST.
+  - [server/src/services/documents.ts](./server/src/services/documents.ts) — extração de texto (PDF/DOCX/PPTX) e OCR local em português.
+  - [server/src/services/assessment-import.ts](./server/src/services/assessment-import.ts) — parser de provas importadas para extrair questões, alternativas e gabarito.
+  - [server/src/services/answer-segmentation.ts](./server/src/services/answer-segmentation.ts) — segmentação heurística de transcrições OCR por questão.
+  - [server/src/services/assessment-generator.ts](./server/src/services/assessment-generator.ts) — cliente OpenAI Responses API com JSON Schema estrito para geração de questões e sugestões de correção.
+  - [server/src/services/permissions.ts](./server/src/services/permissions.ts) — catálogo das 13 permissões e permissões padrão por perfil.
+  - [server/prisma/schema.prisma](./server/prisma/schema.prisma) — 12 modelos, 6 enums e 5 migrações incrementais em `server/prisma/migrations/`.
+  - [server/prisma/seed.ts](./server/prisma/seed.ts) e [server/prisma/seed-demo.ts](./server/prisma/seed-demo.ts) — carga inicial e dados demonstrativos com PDFs sintéticos.
 - **Front-end (`client/`)**:
-  - [client/vite.config.ts](file:///home/gabriel/dev/PBL---PIAA/client/vite.config.ts) — servidor Vite com proxy `/api → http://127.0.0.1:3333`.
-  - [client/index.html](file:///home/gabriel/dev/PBL---PIAA/client/index.html), [client/src/main.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/main.tsx), [client/src/vite-env.d.ts](file:///home/gabriel/dev/PBL---PIAA/client/src/vite-env.d.ts).
-  - [client/src/App.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/App.tsx) — shell principal, estado global, dashboard, avaliações, materiais, digitalizações/correção, modais e impersonation.
-  - [client/src/LoginPanel.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/LoginPanel.tsx) — tela de login institucional em tela dividida com logo UNIVC (`client/public/assets/univc-logo.png`).
-  - [client/src/UsersPage.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/UsersPage.tsx) e [client/src/UserFormModal.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/UserFormModal.tsx) — listagem e cadastro/edição de usuários.
-  - [client/src/SystemSettingsPage.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/SystemSettingsPage.tsx) — parâmetros institucionais, toggle de OCR local e monitor de serviços.
-  - [client/src/RolePermissionsPage.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/RolePermissionsPage.tsx) — matriz visual de permissões editáveis por perfil.
-  - [client/src/StudentPortal.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/StudentPortal.tsx) — portal isolado para perfil `STUDENT`.
-  - [client/src/styles.css](file:///home/gabriel/dev/PBL---PIAA/client/src/styles.css), [client/src/theme.css](file:///home/gabriel/dev/PBL---PIAA/client/src/theme.css), [client/src/login.css](file:///home/gabriel/dev/PBL---PIAA/client/src/login.css) — design system responsivo com identidade visual verde institucional UNIVC.
+  - [client/vite.config.ts](./client/vite.config.ts) — servidor Vite com proxy `/api → http://127.0.0.1:3333`.
+  - [client/index.html](./client/index.html), [client/src/main.tsx](./client/src/main.tsx), [client/src/vite-env.d.ts](./client/src/vite-env.d.ts).
+  - [client/src/App.tsx](./client/src/App.tsx) — shell principal, estado global, dashboard, avaliações, materiais, digitalizações/correção, modais e impersonation.
+  - [client/src/LoginPanel.tsx](./client/src/LoginPanel.tsx) — tela de login institucional em tela dividida com logo UNIVC (`client/public/assets/univc-logo.png`).
+  - [client/src/UsersPage.tsx](./client/src/UsersPage.tsx) e [client/src/UserFormModal.tsx](./client/src/UserFormModal.tsx) — listagem e cadastro/edição de usuários.
+  - [client/src/SystemSettingsPage.tsx](./client/src/SystemSettingsPage.tsx) — parâmetros institucionais, toggle de OCR local e monitor de serviços.
+  - [client/src/RolePermissionsPage.tsx](./client/src/RolePermissionsPage.tsx) — matriz visual de permissões editáveis por perfil.
+  - [client/src/StudentPortal.tsx](./client/src/StudentPortal.tsx) — portal isolado para perfil `STUDENT`.
+  - [client/src/styles.css](./client/src/styles.css), [client/src/theme.css](./client/src/theme.css), [client/src/login.css](./client/src/login.css) — design system responsivo com identidade visual verde institucional UNIVC.
 
 ---
 
@@ -341,7 +341,7 @@ erDiagram
 
 ---
 
-### 5.2 Catálogo Completo das 29 Rotas da API REST
+### 5.2 Catálogo Completo das 35 Rotas da API REST
 
 Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN })`, `express.json({ limit: '2mb' })` e `express-rate-limit` (**120 requisições/minuto por IP**).
 
@@ -389,17 +389,17 @@ Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN }
 
 ### 5.3 Motores e Algoritmos Internos do Back-end
 
-1. **Extração e OCR Local ([documents.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/documents.ts))**:
+1. **Extração e OCR Local ([documents.ts](./server/src/services/documents.ts))**:
    - Invoca `OfficeParser.parseOffice(filePath, { includeRawContent: false, extractAttachments: useLocalOcr, ocr: useLocalOcr, allowRemoteAssets: false, ocrConfig })`.
    - Resolve explicitamente caminhos locais de `tesseract.js` (`worker.min.js`), `tesseract.js-core` e `@tesseract.js-data/por` (`langPath`) via `createRequire(import.meta.url)` — garantindo operação 100% offline.
    - Limita o texto extraído a `250.000` caracteres (`MAX_EXTRACTED_CHARACTERS`).
-2. **Importador de Avaliações ([assessment-import.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/assessment-import.ts))**:
+2. **Importador de Avaliações ([assessment-import.ts](./server/src/services/assessment-import.ts))**:
    - Varre linha a linha identificando:
      - Início de questão: `/^(?:quest(?:ão|ao)\s*)?(\d{1,2})(?:\s*[.)\-:]\s*|\s+|$)(.*)$/i`
      - Alternativas A–D: `/^([A-D])\s*[).:\-]\s*(.*)$/i`
      - Bloco de gabarito: `/^(?:gabarito(?:\s+do\s+professor)?|respostas?|chave\s+de\s+respostas?)\b\s*[:\-]?\s*(.*)$/i` com pares `1-A`, `Questão 2: C`, etc.
    - Classifica automaticamente como `OBJECTIVE` se houver ≥ 2 alternativas preenchidas; caso contrário `ESSAY`. Descarta enunciados com menos de 5 caracteres.
-3. **Segmentação Heurística de Respostas ([answer-segmentation.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/answer-segmentation.ts))**:
+3. **Segmentação Heurística de Respostas ([answer-segmentation.ts](./server/src/services/answer-segmentation.ts))**:
    - **Caso 1 questão**: atribui todo o texto (removendo enunciado impresso se aparecer no início).
    - **Caso N questões**: busca marcadores em ordem de prioridade:
      1. `Resposta 1:`, `Resposta da questão 1:`
@@ -407,7 +407,7 @@ Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN }
    - Utiliza `foldWithOffsets` (normalização Unicode `NFD` sem acentos + mapeamento de índice de volta ao texto original) para:
      - `removePrintedQuestion`: remover o enunciado original caso o aluno tenha respondido na folha impressa da prova.
      - `trimAtNextQuestionPrompt`: cortar o trecho antes do enunciado da questão seguinte caso o marcador intermediário tenha falhado no OCR.
-4. **Cliente OpenAI Estruturado ([assessment-generator.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/services/assessment-generator.ts))**:
+4. **Cliente OpenAI Estruturado ([assessment-generator.ts](./server/src/services/assessment-generator.ts))**:
    - Usa `AbortSignal.timeout(120_000)` e `text.format: { type: 'json_schema', strict: true }`.
    - Valida todo retorno com Zod antes de gravar no banco (`generatedQuestionSchema` e schema de sugestões).
 
@@ -415,21 +415,21 @@ Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN }
 
 ### 5.4 Arquitetura do Front-end (React + CSS)
 
-- **Gerenciamento de Estado**: concentrado em [App.tsx](file:///home/gabriel/dev/PBL---PIAA/client/src/App.tsx) via React Hooks (`useState`, `useEffect`, `useMemo`), sem bibliotecas externas de roteamento ou estado (SPA leve de ~222 KB JS / ~34 KB CSS minificados, ~74 KB gzip totais).
+- **Gerenciamento de Estado**: concentrado em [App.tsx](./client/src/App.tsx) via React Hooks (`useState`, `useEffect`, `useMemo`), sem bibliotecas externas de roteamento ou estado (SPA leve de ~222 KB JS / ~34 KB CSS minificados, ~74 KB gzip totais).
 - **Detecção Visual de Alternativa no Cliente (`studentMarkedOption`)**: aplica 4 padrões regex em cascata sobre o texto transcrito de questões objetivas (`B) Resposta marcada`, `Resposta marcada: B`, `Alternativa B` / `Marcou a opção B`, ou letra isolada `B)`/`B`) para colorir o cartão de conferência em verde, vermelho ou amarelo em tempo real enquanto o professor edita a transcrição.
 - **Camada de Estilização em 3 Camadas**:
-  1. [styles.css](file:///home/gabriel/dev/PBL---PIAA/client/src/styles.css) — layout completo (sidebar fixa de 258px com drawer mobile em ≤ 800px, grids responsivos, tabelas, modais, cartões de revisão lado a lado, fontes Google `DM Sans` e `Manrope`).
-  2. [theme.css](file:///home/gabriel/dev/PBL---PIAA/client/src/theme.css) — sobrescreve a paleta azul base com a identidade institucional verde-floresta da UNIVC (`#052d08`, `#14531e`, `#397344`, `#9ccba0`) e estiliza o menu de perfil e tabela de usuários.
-  3. [login.css](file:///home/gabriel/dev/PBL---PIAA/client/src/login.css) — layout split-screen 56%/44% responsivo (breakpoints 720px e 460px) com suporte a `prefers-reduced-motion: reduce`.
+  1. [styles.css](./client/src/styles.css) — layout completo (sidebar fixa de 258px com drawer mobile em ≤ 800px, grids responsivos, tabelas, modais, cartões de revisão lado a lado, fontes Google `DM Sans` e `Manrope`).
+  2. [theme.css](./client/src/theme.css) — sobrescreve a paleta azul base com a identidade institucional verde-floresta da UNIVC (`#052d08`, `#14531e`, `#397344`, `#9ccba0`) e estiliza o menu de perfil e tabela de usuários.
+  3. [login.css](./client/src/login.css) — layout split-screen 56%/44% responsivo (breakpoints 720px e 460px) com suporte a `prefers-reduced-motion: reduce`.
 
 ---
 
 ## 6. Segurança, Correções Aplicadas e Pontos de Atenção
 
 ### 6.1 Correções e Endurecimentos Já Aplicados Nesta Auditoria
-1. **Correção de crash no download de materiais (`ERR_INVALID_CHAR`)** em [server/src/index.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/index.ts#L248-L253): nomes de arquivos com acentos ou travessão (`—`) derrubavam o processo Node ao montar `Content-Disposition`. Corrigido com fallback ASCII + RFC 5987 (`filename*=UTF-8''...`).
-2. **Correção do `seed:demo` em bancos novos** em [server/prisma/seed-demo.ts](file:///home/gabriel/dev/PBL---PIAA/server/prisma/seed-demo.ts#L51-L67): passou a fazer `upsert` idempotente de `TesteProfessor`, `TesteApoio`, `TesteCoordenador` e `TesteAluno` antes de criar materiais e avaliações.
-3. **Hardening de JWT e uploads** em [server/src/index.ts](file:///home/gabriel/dev/PBL---PIAA/server/src/index.ts#L25-L40): removido segredo literal de fallback (falha em produção se ausente; gera segredo efêmero em dev), fixado algoritmo `HS256` em `sign`/`verify` e adicionada contenção de diretório `resolveUploadPath` em todas as leituras e exclusões de arquivo.
+1. **Correção de crash no download de materiais (`ERR_INVALID_CHAR`)** em [server/src/index.ts](./server/src/index.ts#L248-L253): nomes de arquivos com acentos ou travessão (`—`) derrubavam o processo Node ao montar `Content-Disposition`. Corrigido com fallback ASCII + RFC 5987 (`filename*=UTF-8''...`).
+2. **Correção do `seed:demo` em bancos novos** em [server/prisma/seed-demo.ts](./server/prisma/seed-demo.ts#L51-L67): passou a fazer `upsert` idempotente de `TesteProfessor`, `TesteApoio`, `TesteCoordenador` e `TesteAluno` antes de criar materiais e avaliações.
+3. **Hardening de JWT e uploads** em [server/src/index.ts](./server/src/index.ts#L25-L40): removido segredo literal de fallback (falha em produção se ausente; gera segredo efêmero em dev), fixado algoritmo `HS256` em `sign`/`verify` e adicionada contenção de diretório `resolveUploadPath` em todas as leituras e exclusões de arquivo.
 
 ### 6.2 Vulnerabilidades e Melhorias Recomendadas Antes de Produção
 
@@ -450,7 +450,7 @@ Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN }
 
 ## 7. Operação, Variáveis de Ambiente e Dados Atuais
 
-### 7.1 Variáveis de Ambiente ([server/.env.example](file:///home/gabriel/dev/PBL---PIAA/server/.env.example))
+### 7.1 Variáveis de Ambiente ([server/.env.example](./server/.env.example))
 
 | Variável | Exemplo / Padrão | Descrição |
 | --- | --- | --- |
@@ -471,6 +471,6 @@ Todas as rotas sob `/api` passam por `helmet()`, `cors({ origin: CLIENT_ORIGIN }
   - `npm run dev` — inicia API (`tsx watch`) + Front-end (`vite`) simultaneamente.
   - `npm run build` — compila cliente (`tsc -b && vite build`) e servidor (`tsc`).
   - `npm --workspace server run prisma:generate` / `prisma:migrate` — gera cliente e aplica migrações.
-  - `npm --workspace server run seed` — cria admin (`Teste` / `Teste123`) e estrutura inicial (`Análise e Desenvolvimento de Sistemas` → `1º período` → `Fundamentos de Sistemas`).
+  - `npm --workspace server run seed` — cria a conta administrativa inicial `Teste` (`teste@piaa.local`) e a estrutura inicial (`Análise e Desenvolvimento de Sistemas` → `1º período` → `Fundamentos de Sistemas`).
   - `npm --workspace server run seed:demo` — cria contas demo (`TesteProfessor`, `TesteApoio`, `TesteCoordenador`, `TesteAluno`), 3 materiais em PDF com texto extraído (`PROCESSED`), 3 avaliações (`PENDING_REVIEW`, `APPROVED`, `SENT_TO_SUPPORT`) e 1 prova digitalizada do aluno fictício `DEMO-ALUNO-001` com OCR e segmentação `2/2`.
 - **Arquivo auxiliar de teste**: `output/pdf/piaa-prova-respondida-teste-digitalizacao.pdf` (4,9 KB) — pronto para upload manual na aba **Provas digitalizadas** para testar o fluxo de OCR local ao vivo.

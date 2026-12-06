@@ -19,7 +19,7 @@
 ## IA e privacidade
 - `AI_PROVIDER=none` por padrão; não há envio externo de materiais ou provas.
 - `LOCAL_OCR_ENABLED=true` usa Tesseract.js e o pacote local de idioma português. Nenhum ativo remoto é permitido pelo extrator.
-- A extração de PDF com texto selecionável é útil para materiais. OCR de manuscrito pode falhar ou misturar páginas e respostas; a transcrição geral não é segmentada automaticamente por questão.
+- A extração de PDF com texto selecionável é útil para materiais. O OCR local realiza segmentação heurística das respostas por questão quando identifica marcadores como `Resposta 1:`, `Questão 1:` ou numeração no início das linhas, e pré-calcula automaticamente a pontuação sugerida das questões objetivas no servidor; entretanto, caligrafia manuscrita ou folhas sem marcação podem falhar ou misturar páginas, mantendo a transcrição geral disponível para conferência docente.
 - A geração e as sugestões de correção integram a API Responses da OpenAI quando `AI_PROVIDER=openai`, `OPENAI_API_KEY` e `AI_MODEL` são configurados. Sem essa configuração, os recursos ficam indisponíveis; criação manual e revisão local permanecem disponíveis.
 - O endpoint de sugestões envia ao provedor somente as perguntas, critérios/gabarito e transcrições por questão, sem nome ou matrícula do aluno. É necessária uma ação explícita do professor para pedir sugestões.
 - A chave de IA, se um provedor vier a ser aprovado/configurado, deve ficar somente no `server/.env`; o cliente nunca deve recebê-la. Antes de habilitar envio de dados estudantis, a instituição deve aprovar o serviço e as regras de privacidade.
@@ -36,6 +36,6 @@
 - Gestão: cursos, disciplinas, usuários e dashboard conforme permissões por perfil.
 
 ## Limites e próximos requisitos
-- Geração assistida por IA, classificação de respostas manuscritas por questão e sugestão de nota discursiva dependem de provedor configurado e integração futura. Não estão simuladas.
+- Geração assistida por IA e sugestão de nota discursiva dependem de provedor configurado (`AI_PROVIDER=openai`). O reconhecimento de letra cursiva manuscrita e leitura óptica por áreas fixas/OMR estão previstos como próximas etapas evolutivas.
 - Cursos/períodos/disciplinas precisam ser cadastrados antes de materiais e avaliações.
 - Antes de uso institucional: autenticação institucional/SSO, auditoria detalhada, política de retenção, antivírus para uploads, backup, HTTPS, testes de segurança e revisão da política de dados.

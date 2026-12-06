@@ -45,7 +45,7 @@ Esta etapa amplia e atualiza os resultados anteriores. O estado atual foi confer
 - Adicionado o perfil `STUDENT` ao schema e ao seletor de perfis, com migração incremental `20261206110000_student_role`.
 - Perfil do aluno foi isolado das rotas de dashboard, disciplinas, materiais, avaliações, submissões, IA e configurações. O portal informa que notas/provas ainda não estão vinculadas a cadastro acadêmico.
 - A autenticação agora consulta estado ativo e perfil atual no banco, para que exclusões/desativações tenham efeito imediato sobre tokens existentes.
-- Criados `TesteProfessor`, `TesteApoio` e `TesteAluno`, com senha temporária individual entregue ao solicitante.
+- Criados `TesteProfessor`, `TesteApoio` e `TesteAluno` (mantidos de forma idempotente no `seed-demo.ts`, com senhas configuráveis por variáveis de ambiente).
 - Removido o usuário de apoio `teste2@piaa.local`; não tinha materiais ou avaliações associados. O login antigo retorna 401.
 - Verificação de login/perfis: professor e apoio entram e consultam rotas de equipe; aluno entra, mas recebe 403 nas rotas internas; conclusão passou.
 
@@ -59,7 +59,7 @@ Esta etapa amplia e atualiza os resultados anteriores. O estado atual foi confer
 
 ### Limites ainda existentes
 
-- OCR produz texto geral; não separa automaticamente texto manuscrito por questão. O professor precisa revisar e distribuir a transcrição por resposta.
+- O OCR local produz a transcrição geral e realiza segmentação heurística por questão quando encontra marcadores reconhecíveis (`Resposta 1:`, `Questão 1:`, numeração), além de pré-preencher a nota das questões objetivas identificadas; em caligrafia cursiva sem marcadores, o professor revisa e ajusta a distribuição por resposta.
 - Geração e sugestão de correção externas só funcionam quando a instituição habilitar conscientemente `AI_PROVIDER=openai`, `AI_MODEL` e `OPENAI_API_KEY` no `server/.env`. Nenhuma chamada de IA foi feita nesta validação.
 - Sem chave/modelo configurados, a sugestão de correção permanece desativada e a correção é manual.
 - Os cinco alertas de alta severidade reportados na instalação anterior continuam sem auditoria detalhada, pois o acesso ao registro npm falhou naquela execução.
@@ -99,14 +99,14 @@ Revisão do código entregue em `client/` e `server/`, manifests/lockfile, gera�
 
 ## Revisão funcional e segurança
 
-- O login aceita e-mail ou nome de usuário, compara hash bcrypt e emite JWT com validade de 8 horas. O seed local foi atualizado para `Teste` / `Teste123`.
-- As rotas protegidas exigem JWT e aplicam perfis em operações sensíveis. Esse fluxo foi revisado no código, mas depende de PostgreSQL para teste funcional.
-- `JWT_SECRET` tem valor de desenvolvimento padrão quando não configurado. O README já orienta trocar a chave para uso real; ainda falta impedir explicitamente a inicialização em produção sem segredo configurado.
-- A interface declara as áreas de provas digitalizadas e gestão de usuários como módulos em desenvolvimento. Mantive essas funcionalidades e seus avisos; não há telas CRUD de usuários nem OCR/transcrição/correção conectados, como a documentação já informa.
+- O login aceita e-mail ou nome de usuário, compara hash bcrypt e emite JWT (`HS256`) com validade de 8 horas. O seed local cria a conta administrativa `Teste` (`teste@piaa.local`).
+- As rotas protegidas exigem JWT, consultam o estado ativo no PostgreSQL e aplicam permissões em operações sensíveis.
+- `JWT_SECRET` é validado na inicialização (`server/src/config.ts`): em produção exige segredo forte com pelo menos 32 caracteres; em desenvolvimento gera segredo efêmero aleatório caso ausente.
+- As telas administrativas de gestão de usuários, matriz de permissões, configurações do sistema e conferência de OCR/notas estão implementadas e conectadas à API.
 
-## Conclusão
+## Conclusão (histórico da revisão inicial)
 
-Os erros de compilação e geração do Prisma foram corrigidos; o PostgreSQL local está ativo, as tabelas foram criadas e o seed foi aplicado. O proxy e o endereço IPv4 foram ajustados para resolver a falha de conexão. O usuário administrador é `Teste` / `Teste123`; o build completo passou após as mudanças. Durante uma reinicialização foi detectada uma instância concorrente na porta 3333; encerrei os processos iniciados nesta sessão para liberar as portas. Inicie apenas uma instância com `npm run dev`. A auditoria de vulnerabilidades ainda precisa ser repetida com acesso ao registro npm.
+Os erros iniciais de compilação e geração do Prisma foram corrigidos; o PostgreSQL local, as migrações e os seeds foram aplicados. O proxy do Vite e o endereço IPv4 local (`127.0.0.1`) foram padronizados, e o build completo passou para front-end e back-end. Inicie apenas uma instância com `npm run dev`.
 
 ## Permissões configuráveis por perfil (05/12/2026)
 

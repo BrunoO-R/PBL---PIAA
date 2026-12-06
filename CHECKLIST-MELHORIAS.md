@@ -17,8 +17,8 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **P0-03** `(P0 · P)` — Impedir que erros `async` derrubem o servidor Express + handler central com tratamento de `ZodError`
 - [x] **P0-04** `(P0 · P)` — Conceder `SEND_TO_SUPPORT` por padrão ao perfil `PROFESSOR` e ajustar ações da tabela de avaliações
 - [x] **P0-05** `(P0 · M)` — Nota automática (pré-preenchida) para questões objetivas + botão "Confirmar todas as objetivas detectadas"
-- [ ] **P0-06** `(P0 · P)` — Limpar contradições, senhas expostas e caminhos locais da documentação (`DOC-01` a `DOC-09`)
-- [ ] **P0-07** `(P0 · P)` — Criar roteiro estruturado de demonstração (`docs/ROTEIRO-DEMO.md`) com divisão de falas e FAQ da banca
+- [x] **P0-06** `(P0 · P)` — Limpar contradições, senhas expostas e caminhos locais da documentação (`DOC-01` a `DOC-09`)
+- [x] **P0-07** `(P0 · P)` — Criar roteiro estruturado de demonstração (`docs/ROTEIRO-DEMO.md`) com divisão de falas e FAQ da banca
 
 ---
 
@@ -35,14 +35,14 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 
 ## 3. Documentação (DOC)
 
-- [ ] **DOC-01** `(P0 · P)` — Corrigir contagem de rotas/handlers da API (35) no relatório técnico
-- [ ] **DOC-02** `(P0 · P)` — Unificar versão real instalada do `multer` na documentação conforme `package-lock.json`
-- [ ] **DOC-03** `(P0 · P)` — Atualizar `ARCHITECTURE.md` e `RELATORIO-ANALISE.md` sobre a segmentação heurística do OCR por questão
-- [ ] **DOC-04** `(P0 · P)` — Remover avisos defasados sobre ausência de CRUD de usuários, ausência de OCR e `JWT_SECRET` padrão fixo
+- [x] **DOC-01** `(P0 · P)` — Corrigir contagem de rotas/handlers da API (35) no relatório técnico
+- [x] **DOC-02** `(P0 · P)` — Unificar versão real instalada do `multer` na documentação conforme `package-lock.json`
+- [x] **DOC-03** `(P0 · P)` — Atualizar `ARCHITECTURE.md` e `RELATORIO-ANALISE.md` sobre a segmentação heurística do OCR por questão
+- [x] **DOC-04** `(P0 · P)` — Remover avisos defasados sobre ausência de CRUD de usuários, ausência de OCR e `JWT_SECRET` padrão fixo
 - [x] **DOC-05** `(P0 · P)` — Atualizar descrição de avaliações no `README.md` (múltiplas questões, criação manual, importação e IA)
 - [x] **DOC-06** `(P0 · P)` — Corrigir comando de migração (`prisma:deploy`), uso de `git clone` e limites de upload (15 MB / 20 MB) no `README.md`
-- [ ] **DOC-07** `(P0 · P)` — Substituir links absolutos locais (`file:///home/...`) por caminhos relativos do repositório
-- [ ] **DOC-08** `(P0 · P)` — Remover senhas em texto claro do `README.md` e `RELATORIO-ANALISE.md` (referenciar `seed.ts` / `seed-demo.ts`)
+- [x] **DOC-07** `(P0 · P)` — Substituir links absolutos locais (`file:///home/...`) por caminhos relativos do repositório
+- [x] **DOC-08** `(P0 · P)` — Remover senhas em texto claro do `README.md` e `RELATORIO-ANALISE.md` (referenciar `seed.ts` / `seed-demo.ts`)
 - [x] **DOC-09** `(P0 · P)` — Documentar requisito real de versão do Node.js e registrar em `.nvmrc` e `package.json`
 - [ ] **DOC-10** `(P1 · M)` — Reorganizar documentação em `docs/ARCHITECTURE.md`, `docs/API.md`, `docs/decisions/`, `CHANGELOG.md` e `CONTRIBUTING.md`
 

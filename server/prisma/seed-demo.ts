@@ -49,8 +49,19 @@ async function writeAnsweredPdf(filePath:string,title:string,responses:string[])
 }
 
 async function main(){
-  const coordinatorEmail='testecoordenador@piaa.local';
-  await prisma.user.upsert({where:{email:coordinatorEmail},update:{name:'Teste Coordenador',role:Role.COORDENADOR,active:true},create:{name:'Teste Coordenador',email:coordinatorEmail,passwordHash:await bcrypt.hash('TesteCoord123',12),role:Role.COORDENADOR}});
+  const demoUsers = [
+    { email: 'testeprofessor@piaa.local', name: 'Teste Professor', role: Role.PROFESSOR, password: process.env.DEMO_PROFESSOR_PASSWORD || 'TesteProf123' },
+    { email: 'testeapoio@piaa.local', name: 'Teste Apoio', role: Role.APOIO, password: process.env.DEMO_APOIO_PASSWORD || 'TesteApoio123' },
+    { email: 'testecoordenador@piaa.local', name: 'Teste Coordenador', role: Role.COORDENADOR, password: process.env.DEMO_COORDINATOR_PASSWORD || 'TesteCoord123' },
+    { email: 'testealuno@piaa.local', name: 'Teste Aluno', role: Role.STUDENT, password: process.env.DEMO_STUDENT_PASSWORD || 'TesteAluno123' },
+  ];
+  for (const account of demoUsers) {
+    await prisma.user.upsert({
+      where: { email: account.email },
+      update: { name: account.name, role: account.role, active: true },
+      create: { name: account.name, email: account.email, passwordHash: await bcrypt.hash(account.password, 12), role: account.role },
+    });
+  }
   const [professor,subject,settings]=await Promise.all([
     prisma.user.findUnique({where:{email:'testeprofessor@piaa.local'}}),
     prisma.subject.findFirst({include:{course:true,period:true},orderBy:{name:'asc'}}),

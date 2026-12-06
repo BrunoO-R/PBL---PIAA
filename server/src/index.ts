@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken';
 import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { PrismaClient, Role, AssessmentStatus, QuestionType, PermissionKey } from '@prisma/client';
 import { z } from 'zod';
 import PDFDocument from 'pdfkit';
@@ -22,10 +23,22 @@ dotenv.config({path:envFile});
 const app = express();
 const prisma = new PrismaClient();
 const PORT = Number(process.env.PORT || 3333);
-const JWT_SECRET = process.env.JWT_SECRET || 'development-only-change-me';
+const JWT_SECRET = (() => {
+  const configured = process.env.JWT_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') throw new Error('JWT_SECRET é obrigatório em produção.');
+  console.warn('JWT_SECRET não configurado; gerando segredo efêmero para esta sessão de desenvolvimento.');
+  return crypto.randomBytes(48).toString('hex');
+})();
 const adminImpersonationEnabled = process.env.PIAA_ENABLE_ADMIN_IMPERSONATION === 'true' && process.env.NODE_ENV !== 'production';
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || 'uploads');
 fs.mkdirSync(uploadDir, { recursive: true });
+function resolveUploadPath(storedPath: string): string | null {
+  const safeName = path.basename(storedPath);
+  if (!safeName || safeName !== storedPath) return null;
+  const resolved = path.resolve(uploadDir, safeName);
+  return resolved.startsWith(uploadDir + path.sep) ? resolved : null;
+}
 app.use(helmet());
 app.use(cors({ origin: process.env.CLIENT_ORIGIN || 'http://localhost:5173' }));
 app.use(express.json({ limit: '2mb' }));
@@ -35,7 +48,7 @@ interface AuthRequest extends express.Request { user?: { id: string; role: Role;
 const auth = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ message: 'Autenticação necessária.' });
-  try { const payload=jwt.verify(token, JWT_SECRET) as { id: string; impersonatedBy?: string };const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});if(payload.impersonatedBy){const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});}req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};next(); }
+  try { const payload=jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { id: string; impersonatedBy?: string };const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});if(payload.impersonatedBy){const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});}req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};next(); }
   catch { return res.status(401).json({ message: 'Sessão inválida ou expirada.' }); }
 };
 const allow = (...roles: Role[]) => (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
@@ -91,7 +104,7 @@ app.post('/api/auth/login', async (req,res) => {
     const email = identifier.includes('@') ? identifier : `${identifier}@piaa.local`;
     const user = await prisma.user.findUnique({ where:{ email } });
     if (!user || !user.active || !(await bcrypt.compare(parsed.data.password,user.passwordHash))) return res.status(401).json({ message:'Login ou senha inválidos.' });
-    const token = jwt.sign({ id:user.id, role:user.role }, JWT_SECRET, { expiresIn:'8h' });
+    const token = jwt.sign({ id:user.id, role:user.role }, JWT_SECRET, { algorithm:'HS256', expiresIn:'8h' });
   res.json({ token, user:{ id:user.id, name:user.name, email:user.email, role:user.role, permissions:await permissionsFor(user.role), impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN } });
   } catch (error) {
     console.error('Falha ao validar login:', error);
@@ -110,7 +123,7 @@ app.post('/api/admin/impersonate/:id',auth,allow(Role.ADMIN),async(req:AuthReque
   const target=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,name:true,email:true,role:true,active:true}});
   if(!target||!target.active)return res.status(404).json({message:'Usuário ativo não encontrado.'});
   if(target.role===Role.ADMIN)return res.status(400).json({message:'Escolha uma conta de outro perfil para a visualização.'});
-  const token=jwt.sign({id:target.id,role:target.role,impersonatedBy:req.user!.id},JWT_SECRET,{expiresIn:'30m'});
+  const token=jwt.sign({id:target.id,role:target.role,impersonatedBy:req.user!.id},JWT_SECRET,{algorithm:'HS256',expiresIn:'30m'});
   console.info(`Visualização temporária: ADMIN ${req.user!.id} como ${target.role} ${target.id}`);
   res.json({token,user:{id:target.id,name:target.name,email:target.email,role:target.role,permissions:await permissionsFor(target.role),impersonatedBy:req.user!.id}});
 });
@@ -232,15 +245,21 @@ app.get('/api/contents/:id/file',auth,requirePermission(PermissionKey.VIEW_MATER
   const item=await prisma.content.findUnique({where:{id:req.params.id}});
   if(!item?.filePath)return res.status(404).json({message:'Este material não tem arquivo disponível.'});
   if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Acesso negado.'});
-  res.type(item.mimeType||'application/octet-stream').setHeader('Content-Disposition',`inline; filename="${path.basename(item.fileName||'material').replace(/[\r\n"\\]/g,'_')}"`);
-  res.sendFile(path.resolve(uploadDir,item.filePath),error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo do material não encontrado.'});});
+  const safeFile=resolveUploadPath(item.filePath);
+  if(!safeFile)return res.status(404).json({message:'Arquivo do material não encontrado.'});
+  const rawName=path.basename(item.fileName||'material').replace(/[\r\n]/g,' ');
+  const asciiName=rawName.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^\x20-\x7E]/g,'_').replace(/["\\]/g,'_');
+  const encodedName=encodeURIComponent(rawName);
+  res.type(item.mimeType||'application/octet-stream').setHeader('Content-Disposition',`inline; filename="${asciiName}"; filename*=UTF-8''${encodedName}`);
+  res.sendFile(safeFile,error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo do material não encontrado.'});});
 });
 app.delete('/api/contents/:id',auth,requirePermission(PermissionKey.MANAGE_MATERIALS),async(req:AuthRequest,res)=>{
   const item=await prisma.content.findUnique({where:{id:req.params.id}});
   if(!item)return res.status(404).json({message:'Material não encontrado.'});
   if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Você só pode remover materiais cadastrados por você.'});
   await prisma.content.delete({where:{id:item.id}});
-  if(item.filePath)await fs.promises.unlink(path.resolve(uploadDir,item.filePath)).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo do material:',error);});
+  const safeFile=item.filePath?resolveUploadPath(item.filePath):null;
+  if(safeFile)await fs.promises.unlink(safeFile).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo do material:',error);});
   res.json({deleted:true,message:'Material removido.'});
 });
 app.post('/api/contents', auth, requirePermission(PermissionKey.MANAGE_MATERIALS), upload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
@@ -341,10 +360,11 @@ app.delete('/api/submissions/:id',auth,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});
   if(!item)return res.status(404).json({message:'Prova digitalizada não encontrada.'});
   await prisma.submission.delete({where:{id:item.id}});
-  await fs.promises.unlink(path.resolve(uploadDir,item.filePath)).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo da prova:',error);});
+  const safeFile=resolveUploadPath(item.filePath);
+  if(safeFile)await fs.promises.unlink(safeFile).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')console.error('Não foi possível remover o arquivo da prova:',error);});
   res.json({deleted:true,message:'Prova digitalizada e respostas associadas removidas.'});
 });
-app.get('/api/submissions/:id/scan',auth,requirePermission(PermissionKey.VIEW_SUBMISSIONS),async(req:AuthRequest,res)=>{const sub=await prisma.submission.findUnique({where:{id:req.params.id}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});res.type(sub.mimeType||'application/pdf').sendFile(path.resolve(uploadDir,sub.filePath));});
+app.get('/api/submissions/:id/scan',auth,requirePermission(PermissionKey.VIEW_SUBMISSIONS),async(req:AuthRequest,res)=>{const sub=await prisma.submission.findUnique({where:{id:req.params.id}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});const safeFile=resolveUploadPath(sub.filePath);if(!safeFile)return res.status(404).json({message:'Arquivo da digitalização não encontrado.'});res.type(sub.mimeType||'application/pdf').sendFile(safeFile,error=>{if(error&&!res.headersSent)res.status(404).json({message:'Arquivo da digitalização não encontrado.'});});});
 app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),requirePermission(PermissionKey.USE_AI),async(req:AuthRequest,res)=>{
   const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{professor:true}},answers:{include:{question:{include:{options:true}}}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});if(sub.status==='GRADED')return res.status(409).json({message:'A avaliação já foi corrigida e finalizada.'});
   const provider=configuredAiProvider();if(provider==='none')return res.status(503).json({message:'Sugestões de IA estão desativadas. Nenhuma resposta foi enviada externamente.'});if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado.'});const apiKey=process.env.OPENAI_API_KEY?.trim();const model=process.env.AI_MODEL?.trim();if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL no servidor.'});

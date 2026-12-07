@@ -1,0 +1,224 @@
+/* ──────────────────────────────────────────────────────────────
+   PIAA · Camada de movimento
+   Transições e animações globais. Usa apenas transform/opacity
+   (composição na GPU) e respeita prefers-reduced-motion.
+   ────────────────────────────────────────────────────────────── */
+:root {
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --dur-fast: .16s;
+  --dur: .28s;
+  --dur-slow: .5s;
+}
+
+html { scroll-behavior: smooth; }
+
+@keyframes piaa-fade-up { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes piaa-fade-down { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes piaa-fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes piaa-scale-in { from { opacity: 0; transform: translateY(18px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes piaa-slide-right { from { opacity: 0; transform: translateX(-14px); } to { opacity: 1; transform: none; } }
+@keyframes piaa-pop { 0% { transform: scale(.6); opacity: 0; } 70% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
+@keyframes piaa-shimmer { from { background-position: -400px 0; } to { background-position: 400px 0; } }
+@keyframes piaa-progress { 0% { transform: translateX(-100%) scaleX(.3); } 50% { transform: translateX(10%) scaleX(.6); } 100% { transform: translateX(110%) scaleX(.3); } }
+@keyframes piaa-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(57, 115, 68, .45); } 50% { box-shadow: 0 0 0 6px rgba(57, 115, 68, 0); } }
+@keyframes piaa-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes piaa-shake { 10%, 90% { transform: translateX(-1px); } 30%, 70% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
+
+/* ── Barra de progresso global (requisições em andamento) ── */
+.top-progress {
+  position: fixed; inset: 0 0 auto 0; z-index: 2000; height: 3px; overflow: hidden;
+  pointer-events: none; opacity: 0; transition: opacity .3s ease;
+}
+.top-progress.active { opacity: 1; }
+.top-progress::after {
+  content: ''; position: absolute; inset: 0; transform-origin: left;
+  background: linear-gradient(90deg, transparent, var(--piaa-mint, #9ccba0), var(--piaa-leaf, #397344), transparent);
+  animation: piaa-progress 1.1s var(--ease-out) infinite;
+}
+
+/* ── Interações básicas: tudo que é clicável ganha transição ── */
+button, a, input, select, textarea, summary {
+  transition:
+    background-color var(--dur-fast) ease, border-color var(--dur-fast) ease, color var(--dur-fast) ease,
+    box-shadow var(--dur) var(--ease-out), transform var(--dur-fast) var(--ease-out), opacity var(--dur-fast) ease;
+}
+button:not(:disabled):active { transform: scale(.97); }
+
+.primary:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 6px 16px rgba(20, 83, 30, .22); }
+.primary:not(:disabled):active { transform: translateY(0) scale(.97); box-shadow: none; }
+.secondary:not(:disabled):hover, .mini-action:not(:disabled):hover { transform: translateY(-1px); }
+.icon-btn:hover { transform: rotate(-4deg) scale(1.06); }
+
+input:focus, select:focus, textarea:focus { transition-duration: .2s; }
+
+/* ── Navegação lateral ── */
+.sidebar { transition: transform .32s var(--ease-out), box-shadow .32s ease; }
+.sidebar-backdrop { transition: opacity .3s ease !important; }
+.sidebar nav .nav-item { animation: piaa-slide-right var(--dur-slow) var(--ease-out) backwards; }
+.sidebar nav .nav-item:nth-child(1) { animation-delay: .04s; }
+.sidebar nav .nav-item:nth-child(2) { animation-delay: .08s; }
+.sidebar nav .nav-item:nth-child(3) { animation-delay: .12s; }
+.sidebar nav .nav-item:nth-child(4) { animation-delay: .16s; }
+.sidebar nav .nav-item:nth-child(5) { animation-delay: .2s; }
+.sidebar nav .nav-item:nth-child(6) { animation-delay: .24s; }
+.sidebar nav .nav-item:nth-child(7) { animation-delay: .28s; }
+.sidebar nav .nav-item:nth-child(n+8) { animation-delay: .32s; }
+.nav-item { position: relative; transition: background-color .22s ease, color .22s ease, box-shadow .3s var(--ease-out), padding .22s var(--ease-out); }
+.nav-item:hover:not(.active) { padding-left: 17px; }
+.nav-item svg { transition: transform .3s var(--ease-spring); }
+.nav-item:hover svg, .nav-item.active svg { transform: scale(1.12); }
+.nav-item i { animation: piaa-pop .45s var(--ease-spring) .4s backwards; }
+.side-brand .brand-mark { transition: transform .4s var(--ease-spring); }
+.side-brand:hover .brand-mark { transform: rotate(-8deg) scale(1.06); }
+
+/* ── Transição de página: o conteúdo é remontado a cada troca ── */
+.content-area > * { animation: piaa-fade-up var(--dur-slow) var(--ease-out) backwards; }
+.content-area > :nth-child(1) { animation-delay: 0s; }
+.content-area > :nth-child(2) { animation-delay: .05s; }
+.content-area > :nth-child(3) { animation-delay: .1s; }
+.content-area > :nth-child(4) { animation-delay: .15s; }
+.content-area > :nth-child(5) { animation-delay: .2s; }
+.content-area > :nth-child(n+6) { animation-delay: .25s; }
+.crumb b { display: inline-block; animation: piaa-fade-down .35s var(--ease-out) backwards; }
+
+.today-chip svg { color: var(--piaa-leaf, #397344); }
+.today-chip::before {
+  content: ''; width: 7px; height: 7px; border-radius: 50%; background: #3fa05a;
+  animation: piaa-pulse 2s ease-in-out infinite;
+}
+
+/* ── Cards, painéis e indicadores ── */
+.panel, .stat-card, .quick-action, .flow-item, .role-card, .submission-card,
+.student-material-card, .student-result-card, .profile-test-card, .question-editor-card {
+  transition: transform var(--dur) var(--ease-out), box-shadow var(--dur) var(--ease-out),
+              border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
+}
+.stat-card { animation: piaa-scale-in var(--dur-slow) var(--ease-out) backwards; }
+.stats-grid > :nth-child(1) { animation-delay: .06s; }
+.stats-grid > :nth-child(2) { animation-delay: .12s; }
+.stats-grid > :nth-child(3) { animation-delay: .18s; }
+.stats-grid > :nth-child(4) { animation-delay: .24s; }
+.stat-card:hover { transform: translateY(-3px); box-shadow: 0 12px 26px rgba(23, 61, 40, .09); }
+.stat-card .stat-icon { transition: transform .4s var(--ease-spring); }
+.stat-card:hover .stat-icon { transform: rotate(-6deg) scale(1.1); }
+.stat-card strong { font-variant-numeric: tabular-nums; }
+
+.dashboard-grid > .panel { animation: piaa-fade-up var(--dur-slow) var(--ease-out) backwards; }
+.dashboard-grid > .panel:nth-child(2) { animation-delay: .1s; }
+.dashboard-grid > .panel:nth-child(3) { animation-delay: .2s; }
+.panel:hover { box-shadow: 0 10px 30px rgba(23, 61, 40, .06); }
+
+.flow-item, .quick-action, .role-card { animation: piaa-fade-up .45s var(--ease-out) backwards; }
+.workflow > :nth-child(1), .panel > .quick-action:nth-of-type(1) { animation-delay: .2s; }
+.workflow > :nth-child(2), .panel > .quick-action:nth-of-type(2) { animation-delay: .27s; }
+.workflow > :nth-child(3), .panel > .quick-action:nth-of-type(3) { animation-delay: .34s; }
+.workflow > :nth-child(4), .panel > .quick-action:nth-of-type(4) { animation-delay: .41s; }
+.flow-item:hover { transform: translateX(4px); }
+.flow-icon, .quick-icon { transition: transform .4s var(--ease-spring); }
+.flow-item:hover .flow-icon, .quick-action:hover .quick-icon { transform: scale(1.12) rotate(-5deg); }
+.quick-action:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(23, 61, 40, .08); }
+.quick-action > svg:last-child { transition: transform .3s var(--ease-spring); }
+.quick-action:hover > svg:last-child { transform: rotate(90deg); }
+
+.submission-card:hover, .student-material-card:hover, .question-editor-card:hover, .role-card:hover {
+  transform: translateY(-2px); box-shadow: 0 10px 24px rgba(23, 61, 40, .07);
+}
+.student-result-card:hover { transform: translateY(-2px); }
+
+/* ── Tabelas e listas: linhas entram em cascata ── */
+tbody tr { animation: piaa-fade-up .4s var(--ease-out) backwards; transition: background-color var(--dur-fast) ease; }
+tbody tr:nth-child(1) { animation-delay: .08s; } tbody tr:nth-child(2) { animation-delay: .11s; }
+tbody tr:nth-child(3) { animation-delay: .14s; } tbody tr:nth-child(4) { animation-delay: .17s; }
+tbody tr:nth-child(5) { animation-delay: .2s; } tbody tr:nth-child(6) { animation-delay: .23s; }
+tbody tr:nth-child(7) { animation-delay: .26s; } tbody tr:nth-child(8) { animation-delay: .29s; }
+tbody tr:nth-child(9) { animation-delay: .32s; } tbody tr:nth-child(10) { animation-delay: .35s; }
+tbody tr:nth-child(n+11) { animation-delay: .38s; }
+tbody tr:hover { background-color: #f6faf6; }
+
+.digitalized-student-row, .submission-list > *, .student-material-list > *, .student-result-list > *, .profile-test-list > * {
+  animation: piaa-fade-up .4s var(--ease-out) backwards;
+}
+.digitalized-student-row:nth-child(2), .submission-list > :nth-child(2), .student-material-list > :nth-child(2), .student-result-list > :nth-child(2) { animation-delay: .04s; }
+.digitalized-student-row:nth-child(3), .submission-list > :nth-child(3), .student-material-list > :nth-child(3), .student-result-list > :nth-child(3) { animation-delay: .08s; }
+.digitalized-student-row:nth-child(4), .submission-list > :nth-child(4), .student-material-list > :nth-child(4), .student-result-list > :nth-child(4) { animation-delay: .12s; }
+.digitalized-student-row:nth-child(5), .submission-list > :nth-child(5), .student-material-list > :nth-child(5), .student-result-list > :nth-child(5) { animation-delay: .16s; }
+.digitalized-student-row:nth-child(n+6), .submission-list > :nth-child(n+6), .student-material-list > :nth-child(n+6), .student-result-list > :nth-child(n+6) { animation-delay: .2s; }
+.digitalized-student-row { transition: background-color .2s ease, box-shadow .25s var(--ease-out), padding .25s var(--ease-out); }
+.digitalized-student-row:hover { padding-left: 14px; }
+.digitalized-student-avatar { transition: transform .35s var(--ease-spring); }
+.digitalized-student-row:hover .digitalized-student-avatar { transform: scale(1.08); }
+
+/* Painéis que abrem/expandem */
+.student-exams-panel, .submission-expanded, .student-material-text, .review-answers > * { animation: piaa-fade-down .35s var(--ease-out) backwards; }
+details[open] > :not(summary) { animation: piaa-fade-down .3s var(--ease-out) backwards; }
+.expand-chevron, .student-row-chevron, .scan-summary-chevron, .student-result-chevron, .profile-chevron {
+  transition: transform .3s var(--ease-spring) !important;
+}
+
+/* ── Etiquetas de status ── */
+.tag, .status, [class*="status-"] { transition: background-color .2s ease, color .2s ease, transform .2s var(--ease-spring); }
+tr:hover .tag { transform: scale(1.04); }
+
+/* ── Alertas ── */
+.alert, .impersonation-banner { animation: piaa-fade-down .35s var(--ease-out) backwards; }
+.alert.error, .login-error { animation: piaa-fade-down .35s var(--ease-out) backwards, piaa-shake .45s ease .1s; }
+.alert button { transition: transform .2s var(--ease-spring); }
+.alert button:hover { transform: rotate(90deg); }
+
+/* ── Modais ── */
+.modal-backdrop, .student-result-modal-backdrop {
+  animation: piaa-fade-in .25s ease backwards;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+.modal, .student-result-modal { animation: piaa-scale-in .38s var(--ease-out) backwards; }
+.mode-switch button { transition: background-color .25s ease, color .2s ease, box-shadow .3s var(--ease-out); }
+.question-editor-card { animation: piaa-fade-up .35s var(--ease-out) backwards; }
+
+/* ── Menu de perfil ── */
+.profile-menu { animation: piaa-fade-down .22s var(--ease-out) backwards; transform-origin: top right; }
+.profile-menu > button svg { transition: transform .25s var(--ease-spring); }
+.profile-menu > button:hover svg { transform: translateX(2px) scale(1.1); }
+.avatar { transition: transform .35s var(--ease-spring), box-shadow .3s ease; }
+.profile-toggle:hover .avatar { transform: scale(1.08); box-shadow: 0 0 0 3px #e3efe2; }
+
+/* ── Estados vazios e carregamento ── */
+.empty svg, .student-empty svg { animation: piaa-float 3.2s ease-in-out infinite; }
+.page-loader { display: grid; gap: 14px; }
+.skeleton {
+  border-radius: 12px;
+  background: linear-gradient(90deg, #eef3ef 0px, #f8fbf8 160px, #eef3ef 320px) 0 0 / 800px 100%;
+  animation: piaa-shimmer 1.3s linear infinite;
+}
+.skeleton.line { height: 14px; width: 40%; }
+.skeleton.block { height: 220px; }
+
+/* ── Login e troca de senha ── */
+.login-brand-panel > * { animation: piaa-fade-up .7s var(--ease-out) backwards; }
+.login-brand-panel > :nth-child(2) { animation-delay: .1s; }
+.login-brand-panel > :nth-child(3) { animation-delay: .2s; }
+.login-card { animation: piaa-scale-in .6s var(--ease-out) .1s backwards; }
+.login-form > * { animation: piaa-fade-up .5s var(--ease-out) backwards; }
+.login-form > :nth-child(1) { animation-delay: .2s; }
+.login-form > :nth-child(2) { animation-delay: .26s; }
+.login-form > :nth-child(3) { animation-delay: .32s; }
+.login-form > :nth-child(4) { animation-delay: .38s; }
+.login-form > :nth-child(n+5) { animation-delay: .44s; }
+.login-submit:not(:disabled):hover { transform: translateY(-1px); box-shadow: 0 8px 20px rgba(5, 45, 8, .25); }
+.login-input-wrap:focus-within { transform: translateY(-1px); }
+.login-input-wrap { transition: transform .2s var(--ease-out), border-color .16s ease, box-shadow .16s ease; }
+
+/* ── Portal do aluno ── */
+.student-main > * { animation: piaa-fade-up var(--dur-slow) var(--ease-out) backwards; }
+.student-main > :nth-child(2) { animation-delay: .08s; }
+.student-main > :nth-child(3) { animation-delay: .16s; }
+.student-main > :nth-child(n+4) { animation-delay: .24s; }
+
+/* ── Acessibilidade: sem movimento para quem prefere ── */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after {
+    animation-duration: .01ms !important; animation-delay: 0s !important;
+    animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  }
+}

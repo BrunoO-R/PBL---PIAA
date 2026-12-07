@@ -189,6 +189,27 @@ tr:hover .tag { transform: scale(1.04); }
   .modal, .student-result-modal { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
 }
 
+/* Modais de conferência (avaliação e material): cabeçalho e botões fixos,
+   uma única área rolável no meio. Antes havia rolagem dentro de rolagem e os
+   botões fixos cobriam o campo de observações em telas baixas. */
+.modal.assessment-preview { display: flex; flex-direction: column; overflow: hidden; }
+.modal.assessment-preview > * { flex: none; }
+.modal.assessment-preview > .preview-questions,
+.modal.assessment-preview > .material-text-view {
+  flex: 1 1 auto; min-height: 140px; max-height: none; overflow-y: auto; overscroll-behavior: contain;
+}
+.modal.assessment-preview > .form-stack { margin-top: 12px !important; }
+.modal.assessment-preview > .form-stack textarea { min-height: 64px; height: 72px; resize: vertical; }
+.modal.assessment-preview > .modal-actions {
+  position: static; bottom: auto; margin-top: 12px; padding-top: 12px; flex-wrap: wrap;
+}
+@media (max-height: 520px) {
+  /* Telas muito baixas: o modal inteiro rola para nada ficar inalcançável */
+  .modal.assessment-preview { overflow-y: auto; }
+  .modal.assessment-preview > .preview-questions,
+  .modal.assessment-preview > .material-text-view { flex: none; max-height: none; overflow: visible; }
+}
+
 /* ── Menu de perfil ── */
 .profile-menu { animation: piaa-fade-down .22s var(--ease-out) backwards; transform-origin: top right; }
 .profile-menu > button svg { transition: transform .25s var(--ease-spring); }

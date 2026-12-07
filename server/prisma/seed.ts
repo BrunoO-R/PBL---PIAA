@@ -55,16 +55,11 @@ async function main() {
     update: {},
     create: { label: '1º período', courseId: course.id },
   });
+  const discipline = await prisma.discipline.upsert({where:{name:'Fundamentos de Sistemas'},update:{},create:{name:'Fundamentos de Sistemas'}});
   await prisma.subject.upsert({
-    where: {
-      name_courseId_periodId: {
-        name: 'Fundamentos de Sistemas',
-        courseId: course.id,
-        periodId: period.id,
-      },
-    },
+    where: { disciplineId_courseId_periodId: { disciplineId: discipline.id, courseId: course.id, periodId: period.id } },
     update: {},
-    create: { name: 'Fundamentos de Sistemas', courseId: course.id, periodId: period.id },
+    create: { name: discipline.name, disciplineId: discipline.id, courseId: course.id, periodId: period.id },
   });
 
   console.log(`Seed concluído. Login: Teste / ${ADMIN_PASSWORD}`);

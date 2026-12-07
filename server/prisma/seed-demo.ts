@@ -74,10 +74,11 @@ async function main(){
   if(!professor||professor.role!==Role.PROFESSOR)throw new Error('Conta TesteProfessor não encontrada.');
   if(!subject)throw new Error('Cadastre ao menos um curso, período e disciplina antes dos dados de demonstração.');
 
+  const logicDiscipline=await prisma.discipline.upsert({where:{name:'Lógica de Programação'},update:{},create:{name:'Lógica de Programação'}});
   const secondSubject=await prisma.subject.upsert({
-    where:{name_courseId_periodId:{name:'Lógica de Programação',courseId:subject.courseId,periodId:subject.periodId}},
+    where:{disciplineId_courseId_periodId:{disciplineId:logicDiscipline.id,courseId:subject.courseId,periodId:subject.periodId}},
     update:{},
-    create:{name:'Lógica de Programação',courseId:subject.courseId,periodId:subject.periodId},
+    create:{name:logicDiscipline.name,disciplineId:logicDiscipline.id,courseId:subject.courseId,periodId:subject.periodId},
   });
   const demoClasses=[] as {id:string;name:string}[];
   for(const name of ['Turma A','Turma B','Turma C']){

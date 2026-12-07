@@ -264,7 +264,8 @@ async function main() {
       }
 
       for (const s of subjects) {
-        const subject = await prisma.subject.upsert({ where: { name_courseId_periodId: { name: s.name, courseId: c.id, periodId: period.id } }, update: {}, create: { name: s.name, courseId: c.id, periodId: period.id } });
+        const discipline = await prisma.discipline.upsert({ where: { name: s.name }, update: {}, create: { name: s.name } });
+        const subject = await prisma.subject.upsert({ where: { disciplineId_courseId_periodId: { disciplineId: discipline.id, courseId: c.id, periodId: period.id } }, update: {}, create: { name: discipline.name, disciplineId: discipline.id, courseId: c.id, periodId: period.id } });
         subjectIds.set(s.name, subject.id);
         await prisma.classSubject.create({ data: { classId: klass.id, subjectId: subject.id } });
         classesBySubject.set(s.name, { classId: klass.id, students });

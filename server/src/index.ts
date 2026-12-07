@@ -480,13 +480,18 @@ app.get('/api/dashboard', auth, requirePermission(PermissionKey.VIEW_DASHBOARD),
   ]);
   res.json({ courses, subjects, contents, assessments, pending });
 });
-app.get('/api/courses', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.course.findMany({
-  include:{
-    periods:{orderBy:{label:'asc'}},
-    subjects:{orderBy:{name:'asc'},include:{_count:{select:{contents:true,assessments:true}}}},
-  },
-  orderBy:{name:'asc'},
-})));
+app.get('/api/courses', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const search=String(req.query.search||'').trim().slice(0,120);
+  const include={periods:{orderBy:{label:'asc'} as const},subjects:{orderBy:{name:'asc'} as const,include:{_count:{select:{contents:true,assessments:true}}}}};
+  if(req.query.page!==undefined||req.query.search!==undefined){
+    const page=Math.max(1,Number.parseInt(String(req.query.page||'1'),10)||1);
+    const pageSize=Math.min(10,Math.max(1,Number.parseInt(String(req.query.limit||'10'),10)||10));
+    const where:Prisma.CourseWhereInput=search?{name:{contains:search,mode:'insensitive'}}:{};
+    const [items,total]=await Promise.all([prisma.course.findMany({where,skip:(page-1)*pageSize,take:pageSize,include,orderBy:{name:'asc'}}),prisma.course.count({where})]);
+    return res.json({items,total,page,pageSize,totalPages:Math.ceil(total/pageSize)});
+  }
+  res.json(await prisma.course.findMany({include,orderBy:{name:'asc'}}));
+});
 app.post('/api/courses', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
   const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Nome inválido.'});
   try { res.status(201).json(await prisma.course.create({data:p.data})); } catch { res.status(409).json({message:'Já existe um curso com esse nome.'}); }
@@ -544,6 +549,36 @@ app.delete('/api/periods/:id', auth, forbidDuringImpersonation, requirePermissio
   await prisma.period.delete({where:{id:period.id}});
   res.json({deleted:true,message:'Período removido.'});
 });
+app.post('/api/periods/:id/disciplines', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({disciplineIds:z.array(z.string()).min(1).max(100)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Selecione ao menos uma disciplina para o período.'});
+  const period=await prisma.period.findUnique({where:{id:req.params.id},select:{id:true,courseId:true}});
+  if(!period)return res.status(404).json({message:'Período não encontrado.'});
+  const ids=[...new Set(p.data.disciplineIds)];
+  const disciplines=await prisma.discipline.findMany({where:{id:{in:ids}}});
+  if(disciplines.length!==ids.length)return res.status(400).json({message:'Uma ou mais disciplinas não estão cadastradas.'});
+  await prisma.$transaction(disciplines.map(discipline=>prisma.subject.upsert({where:{disciplineId_courseId_periodId:{disciplineId:discipline.id,courseId:period.courseId,periodId:period.id}},update:{},create:{name:discipline.name,disciplineId:discipline.id,courseId:period.courseId,periodId:period.id}})));
+  res.json({added:disciplines.length});
+});
+app.get('/api/disciplines', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.discipline.findMany({orderBy:{name:'asc'},include:{_count:{select:{subjects:true}}}})));
+app.post('/api/disciplines', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Nome da disciplina inválido.'});
+  try{res.status(201).json(await prisma.discipline.create({data:{name:p.data.name}}));}
+  catch(error){if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina cadastrada com esse nome.'});throw error;}
+});
+app.patch('/api/disciplines/:id', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Nome da disciplina inválido.'});
+  try{const item=await prisma.$transaction(async tx=>{const discipline=await tx.discipline.update({where:{id:req.params.id},data:{name:p.data.name}});await tx.subject.updateMany({where:{disciplineId:discipline.id},data:{name:discipline.name}});return discipline;});res.json(item);}
+  catch(error){if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Disciplina não encontrada.'});if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome.'});throw error;}
+});
+app.delete('/api/disciplines/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const item=await prisma.discipline.findUnique({where:{id:req.params.id},include:{_count:{select:{subjects:true}}}});
+  if(!item)return res.status(404).json({message:'Disciplina não encontrada.'});
+  if(item._count.subjects)return res.status(409).json({message:'Esta disciplina está vinculada a cursos e períodos; remova os vínculos antes de excluir o cadastro.'});
+  await prisma.discipline.delete({where:{id:item.id}});res.json({deleted:true,message:'Disciplina removida do cadastro.'});
+});
 app.get('/api/subjects', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.subject.findMany({include:{course:true,period:true},orderBy:{name:'asc'}})));
 app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
   const p=z.object({name:z.string().trim().min(2).max(120),courseId:z.string(),periodId:z.string()}).safeParse(req.body);
@@ -552,7 +587,8 @@ app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES),
   if(!period)return res.status(404).json({message:'Período não encontrado.'});
   if(period.courseId!==p.data.courseId)return res.status(400).json({message:'O período informado não pertence ao curso selecionado.'});
   try {
-    res.status(201).json(await prisma.subject.create({data:p.data,include:{course:true,period:true}}));
+    const subject=await prisma.$transaction(async tx=>{const discipline=await tx.discipline.upsert({where:{name:p.data.name},update:{},create:{name:p.data.name}});return tx.subject.create({data:{...p.data,disciplineId:discipline.id},include:{course:true,period:true}});});
+    res.status(201).json(subject);
   } catch (error) {
     if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome neste curso e período.'});
     throw error;
@@ -562,7 +598,9 @@ app.patch('/api/subjects/:id', auth, requirePermission(PermissionKey.MANAGE_COUR
   const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Nome da disciplina inválido.'});
   try {
-    res.json(await prisma.subject.update({where:{id:req.params.id},data:{name:p.data.name}}));
+    const subject=await prisma.subject.findUnique({where:{id:req.params.id},select:{disciplineId:true}});if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
+    await prisma.$transaction(async tx=>{await tx.discipline.update({where:{id:subject.disciplineId},data:{name:p.data.name}});await tx.subject.updateMany({where:{disciplineId:subject.disciplineId},data:{name:p.data.name}});});
+    res.json(await prisma.subject.findUnique({where:{id:req.params.id}}));
   } catch (error) {
     if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Disciplina não encontrada.'});
     if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome neste período.'});
@@ -669,7 +707,8 @@ app.post('/api/courses/import-csv', auth, requirePermission(PermissionKey.MANAGE
     for(const row of rows){
       const course=await tx.course.upsert({where:{name:row.course},update:{},create:{name:row.course}});
       const period=await tx.period.upsert({where:{label_courseId:{label:row.period,courseId:course.id}},update:{},create:{label:row.period,courseId:course.id}});
-      await tx.subject.upsert({where:{name_courseId_periodId:{name:row.subject,courseId:course.id,periodId:period.id}},update:{},create:{name:row.subject,courseId:course.id,periodId:period.id}});
+      const discipline=await tx.discipline.upsert({where:{name:row.subject},update:{},create:{name:row.subject}});
+      await tx.subject.upsert({where:{disciplineId_courseId_periodId:{disciplineId:discipline.id,courseId:course.id,periodId:period.id}},update:{},create:{name:discipline.name,disciplineId:discipline.id,courseId:course.id,periodId:period.id}});
     }
   });
   res.status(201).json({importedRows:rows.length,message:`${rows.length} disciplina(s) processada(s) com sucesso.`});

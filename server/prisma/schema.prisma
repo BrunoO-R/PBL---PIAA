@@ -104,18 +104,28 @@ model Period {
   @@unique([label, courseId])
 }
 
+model Discipline {
+  id        String    @id @default(cuid())
+  name      String    @unique
+  createdAt DateTime  @default(now())
+  subjects  Subject[]
+}
+
 model Subject {
   id          String         @id @default(cuid())
   name        String
   courseId    String
   periodId    String
+  disciplineId String
   course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
   period      Period         @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  discipline  Discipline     @relation(fields: [disciplineId], references: [id], onDelete: Restrict)
   contents    Content[]
   assessments Assessment[]
   classes     ClassSubject[]
 
   @@unique([name, courseId, periodId])
+  @@unique([disciplineId, courseId, periodId])
 }
 
 model AcademicClass {

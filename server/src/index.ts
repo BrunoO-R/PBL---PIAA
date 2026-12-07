@@ -580,12 +580,21 @@ app.delete('/api/subjects/:id', auth, forbidDuringImpersonation, requirePermissi
   res.json({deleted:true,message:'Disciplina removida.'});
 });
 
-app.get('/api/classes', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (_req,res) => {
-  const classes=await prisma.academicClass.findMany({
+app.get('/api/classes', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (req,res) => {
+  const page=Math.max(1,Number.parseInt(String(req.query.page||'1'),10)||1);
+  const pageSize=Math.min(10,Math.max(1,Number.parseInt(String(req.query.limit||'10'),10)||10));
+  const search=String(req.query.search||'').trim().slice(0,120);
+  const courseId=String(req.query.courseId||'').trim();
+  const where:Prisma.AcademicClassWhereInput={
+    ...(courseId?{courseId}:{}),
+    ...(search?{OR:[{name:{contains:search,mode:'insensitive'}},{course:{name:{contains:search,mode:'insensitive'}}},{period:{label:{contains:search,mode:'insensitive'}}}]}:{}),
+  };
+  const [items,total]=await Promise.all([prisma.academicClass.findMany({
+    where,skip:(page-1)*pageSize,take:pageSize,
     include:{course:true,period:true,subjects:{include:{subject:true}},_count:{select:{students:true,assessments:true}}},
     orderBy:[{course:{name:'asc'}},{period:{label:'asc'}},{name:'asc'}],
-  });
-  res.json(classes);
+  }),prisma.academicClass.count({where})]);
+  res.json({items,total,page,pageSize,totalPages:Math.ceil(total/pageSize)});
 });
 app.post('/api/classes', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
   const p=z.object({name:z.string().trim().min(2).max(100),courseId:z.string(),periodId:z.string(),subjectIds:z.array(z.string()).min(2).max(20)}).safeParse(req.body);
@@ -608,9 +617,15 @@ app.delete('/api/classes/:id', auth, forbidDuringImpersonation, requirePermissio
   await prisma.academicClass.delete({where:{id:item.id}});
   res.json({deleted:true,message:'Turma removida.'});
 });
-app.get('/api/students', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (_req,res) => {
-  const students=await prisma.user.findMany({where:{role:Role.STUDENT,active:true,matriculation:{not:null}},select:{id:true,name:true,email:true,matriculation:true,classId:true,academicClass:{select:{id:true,name:true,course:{select:{name:true}},period:{select:{label:true}}}}},orderBy:{name:'asc'}});
-  res.json(students);
+app.get('/api/students', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (req,res) => {
+  const page=Math.max(1,Number.parseInt(String(req.query.page||'1'),10)||1);
+  const pageSize=Math.min(10,Math.max(1,Number.parseInt(String(req.query.limit||'10'),10)||10));
+  const search=String(req.query.search||'').trim().slice(0,120);
+  const classId=String(req.query.classId||'').trim();
+  const courseId=String(req.query.courseId||'').trim();
+  const where:Prisma.UserWhereInput={role:Role.STUDENT,active:true,matriculation:{not:null},...(classId?{classId}:{}),...(courseId?{academicClass:{is:{courseId}}}:{}),...(search?{OR:[{name:{contains:search,mode:'insensitive'}},{email:{contains:search,mode:'insensitive'}},{matriculation:{contains:search,mode:'insensitive'}}]}:{})};
+  const [items,total]=await Promise.all([prisma.user.findMany({where,skip:(page-1)*pageSize,take:pageSize,select:{id:true,name:true,email:true,matriculation:true,classId:true,academicClass:{select:{id:true,name:true,course:{select:{name:true}},period:{select:{label:true}}}}},orderBy:{name:'asc'}}),prisma.user.count({where})]);
+  res.json({items,total,page,pageSize,totalPages:Math.ceil(total/pageSize)});
 });
 app.post('/api/students', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
   const p=z.object({name:z.string().trim().min(2).max(120),email:z.string().trim().email().max(254),password:z.string().min(1).max(100),matriculation:z.string().trim().min(3).max(30),classId:z.string()}).safeParse(req.body);

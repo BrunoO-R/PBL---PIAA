@@ -82,12 +82,6 @@ input:focus, select:focus, textarea:focus { transition-duration: .2s; }
 .content-area > :nth-child(n+6) { animation-delay: .25s; }
 .crumb b { display: inline-block; animation: piaa-fade-down .35s var(--ease-out) backwards; }
 
-.today-chip svg { color: var(--piaa-leaf, #397344); }
-.today-chip::before {
-  content: ''; width: 7px; height: 7px; border-radius: 50%; background: #3fa05a;
-  animation: piaa-pulse 2s ease-in-out infinite;
-}
-
 /* ── Cards, painéis e indicadores ── */
 .panel, .stat-card, .quick-action, .flow-item, .role-card, .submission-card,
 .student-material-card, .student-result-card, .profile-test-card, .question-editor-card {
@@ -157,8 +151,8 @@ details[open] > :not(summary) { animation: piaa-fade-down .3s var(--ease-out) ba
 }
 
 /* ── Etiquetas de status ── */
-.tag, .status, [class*="status-"] { transition: background-color .2s ease, color .2s ease, transform .2s var(--ease-spring); }
-tr:hover .tag { transform: scale(1.04); }
+.tag, .status, [class*="status-"] { transition: background-color .2s ease, color .2s ease; }
+tr:hover .tag { transform: none; }
 
 /* ── Alertas ── */
 .alert, .impersonation-banner { animation: piaa-fade-down .35s var(--ease-out) backwards; }

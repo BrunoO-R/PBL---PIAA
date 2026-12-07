@@ -321,13 +321,71 @@ app.delete('/api/assessments/:id',auth,forbidDuringImpersonation,allow(Role.ADMI
   await prisma.assessment.delete({where:{id:item.id}});
   res.json({deleted:true,message:'Avaliação removida.'});
 });
+const assessmentPayloadSchema = z.object({
+  title: z.string().trim().min(3),
+  subjectId: z.string(),
+  semester: z.string().trim().min(1),
+  year: z.coerce.number().int(),
+  status: z.enum([AssessmentStatus.DRAFT, AssessmentStatus.PENDING_REVIEW]).default(AssessmentStatus.PENDING_REVIEW),
+  questions: z.array(z.object({
+    statement: z.string().trim().min(5),
+    type: z.nativeEnum(QuestionType),
+    points: z.number().positive(),
+    answerKey: z.string().optional(),
+    rubric: z.string().optional(),
+    options: z.array(z.object({ text: z.string(), isCorrect: z.boolean() })).optional(),
+  })).min(1),
+});
+
 app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), async (req:AuthRequest,res) => {
-  const p=z.object({title:z.string().min(3),subjectId:z.string(),semester:z.string(),year:z.coerce.number().int(),status:z.enum([AssessmentStatus.DRAFT,AssessmentStatus.PENDING_REVIEW]).default(AssessmentStatus.PENDING_REVIEW),questions:z.array(z.object({statement:z.string().min(5),type:z.nativeEnum(QuestionType),points:z.number().positive(),answerKey:z.string().optional(),rubric:z.string().optional(),options:z.array(z.object({text:z.string(),isCorrect:z.boolean()})).optional()})).min(1)}).safeParse(req.body);
+  const p=assessmentPayloadSchema.safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Revise os dados e inclua pelo menos uma questão.'});
   const {questions,status,...data}=p.data;
   const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},select:{id:true}});
-  const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
+  const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true},orderBy:{position:'asc'}},subject:true,sourceContents:{select:{id:true,title:true}}}});
   res.status(201).json(assessment);
+});
+
+app.put('/api/assessments/:id', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), async (req:AuthRequest,res) => {
+  const p=assessmentPayloadSchema.safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Revise os dados e inclua pelo menos uma questão.'});
+  const existing=await prisma.assessment.findUnique({where:{id:req.params.id},include:{_count:{select:{submissions:true}}}});
+  if(!existing)return res.status(404).json({message:'Avaliação não encontrada.'});
+  if(existing._count.submissions>0)return res.status(409).json({message:'Esta avaliação já possui provas digitalizadas e não pode ser editada.'});
+  if(existing.status!==AssessmentStatus.DRAFT&&existing.status!==AssessmentStatus.PENDING_REVIEW){
+    return res.status(409).json({message:'Apenas avaliações em rascunho ou aguardando revisão podem ser editadas.'});
+  }
+  if(req.user!.role!==Role.ADMIN&&req.user!.role!==Role.COORDENADOR&&existing.professorId!==req.user!.id){
+    return res.status(403).json({message:'Você só pode editar avaliações cadastradas por você.'});
+  }
+  const subjectExists=await prisma.subject.findUnique({where:{id:p.data.subjectId},select:{id:true}});
+  if(!subjectExists)return res.status(404).json({message:'Disciplina não encontrada.'});
+  const {questions,status,...data}=p.data;
+  const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:existing.professorId}:{})},select:{id:true}});
+  const updated=await prisma.$transaction(async tx=>{
+    await tx.question.deleteMany({where:{assessmentId:existing.id}});
+    return tx.assessment.update({
+      where:{id:existing.id},
+      data:{
+        ...data,
+        status,
+        sourceContents:{set:sources.map(source=>({id:source.id}))},
+        questions:{
+          create:questions.map((q,position)=>({
+            statement:q.statement,
+            type:q.type,
+            points:q.points,
+            position,
+            answerKey:q.answerKey,
+            rubric:q.rubric,
+            options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))},
+          })),
+        },
+      },
+      include:{questions:{include:{options:true},orderBy:{position:'asc'}},subject:true,sourceContents:{select:{id:true,title:true}}},
+    });
+  });
+  res.json(updated);
 });
 app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_ASSESSMENTS),upload.single('file') as unknown as express.RequestHandler,async(req:AuthRequest,res)=>{
   if(!req.file)return res.status(400).json({message:'Selecione um arquivo PDF, DOCX ou PPTX para importar.'});

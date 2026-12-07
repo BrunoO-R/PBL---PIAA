@@ -155,4 +155,92 @@ describe('API integration & RBAC', () => {
       });
     }
   });
+
+  it('permite editar avaliacao devolvida para rascunho e bloqueia edicao apos aprovacao (RN-01)', async () => {
+    const prof = await loginAs('TesteProfessor', 'TesteProf123');
+    const coord = await loginAs('TesteCoordenador', 'TesteCoord123');
+    const admin = await loginAs('Teste', 'Teste123');
+    const subjects = (await (
+      await fetch(`${baseUrl}/subjects`, { headers: { Authorization: `Bearer ${prof.token}` } })
+    ).json()) as Array<{ id: string }>;
+
+    const created = (await (
+      await fetch(`${baseUrl}/assessments`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'TEMP RN01 V1',
+          subjectId: subjects[0].id,
+          semester: '2026/2',
+          year: 2026,
+          questions: [{ statement: 'Enunciado inicial?', type: 'ESSAY', points: 4, rubric: 'Rubrica 1' }],
+        }),
+      })
+    ).json()) as { id: string };
+
+    try {
+      const returned = await fetch(`${baseUrl}/assessments/${created.id}/status`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${coord.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'DRAFT', reviewNotes: 'Adicionar segunda questao.' }),
+      });
+      assert.equal(returned.status, 200);
+
+      const edited = await fetch(`${baseUrl}/assessments/${created.id}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'TEMP RN01 V2 AJUSTADA',
+          subjectId: subjects[0].id,
+          semester: '2026/2',
+          year: 2026,
+          status: 'PENDING_REVIEW',
+          questions: [
+            { statement: 'Enunciado ajustado?', type: 'ESSAY', points: 5, rubric: 'Rubrica 2' },
+            {
+              statement: 'Questao objetiva nova?',
+              type: 'OBJECTIVE',
+              points: 5,
+              answerKey: 'C',
+              options: [
+                { text: 'Op A', isCorrect: false },
+                { text: 'Op B', isCorrect: false },
+                { text: 'Op C', isCorrect: true },
+                { text: 'Op D', isCorrect: false },
+              ],
+            },
+          ],
+        }),
+      });
+      assert.equal(edited.status, 200);
+      const editedBody = (await edited.json()) as { title: string; status: string; questions: unknown[] };
+      assert.equal(editedBody.title, 'TEMP RN01 V2 AJUSTADA');
+      assert.equal(editedBody.status, 'PENDING_REVIEW');
+      assert.equal(editedBody.questions.length, 2);
+
+      await fetch(`${baseUrl}/assessments/${created.id}/status`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${coord.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED' }),
+      });
+
+      const blockedEdit = await fetch(`${baseUrl}/assessments/${created.id}`, {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'TEMP TENTATIVA POS APROVACAO',
+          subjectId: subjects[0].id,
+          semester: '2026/2',
+          year: 2026,
+          questions: [{ statement: 'Nao deve aceitar?', type: 'ESSAY', points: 5 }],
+        }),
+      });
+      assert.equal(blockedEdit.status, 409);
+    } finally {
+      await fetch(`${baseUrl}/assessments/${created.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      });
+    }
+  });
 });

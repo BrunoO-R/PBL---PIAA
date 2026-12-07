@@ -86,7 +86,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **SEG-01** `(P1 · M)` — Migrar JWT de `localStorage` para cookie `HttpOnly` (`SameSite=Lax`) com proteção CSRF (`X-Requested-With`)
 - [x] **SEG-02** `(P1 · M)` — Invalidar sessões no logout e na troca de senha com `User.tokenVersion` (`POST /api/auth/logout`)
 - [x] **SEG-03** `(P1 · P)` — Rate limit dedicado em `/api/auth/login` e bloqueio temporário após falhas consecutivas
-- [ ] **SEG-04** `(P0/P1 · P)` — Troca obrigatória de senha inicial (`mustChangePassword`), política mínima de 10 caracteres e bloqueio do seed demo em produção
+- [x] **SEG-04** `(P0/P1 · P)` — Troca obrigatória de senha inicial (`mustChangePassword`), política mínima de 10 caracteres e bloqueio do seed demo em produção
 - [x] **SEG-05** `(P1 · P)` — Restringir impersonation estritamente a `NODE_ENV === 'development'` e bloquear ações destrutivas durante visualização
 - [ ] **SEG-06** `(P1 · M)` — Upload seguro (`multer@2`, validação de assinatura real `file-type`, UUID no disco e limpeza de arquivos órfãos)
 - [x] **SEG-07** `(P1 · P)` — Restringir portas locais a `127.0.0.1` no `docker-compose.yml` e no script `dev` do Vite (`dev:lan` separado)

@@ -21,6 +21,7 @@ import { maskStudentPii } from './services/pii-masking.js';
 import { parseAssessmentText } from './services/assessment-import.js';
 import { requiredPermissionForTransition } from './services/assessment-workflow.js';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS, validatePermissionDependencies } from './services/permissions.js';
+import { PASSWORD_MIN_LENGTH, validatePassword } from './services/password-policy.js';
 
 const app = express();
 const prisma = new PrismaClient();
@@ -79,7 +80,9 @@ const loginEmailLimiter = config.nodeEnv === 'test'
     validate: false,
   }) as unknown as express.RequestHandler;
 
-interface AuthRequest extends express.Request { user?: { id: string; role: Role; impersonatedBy?: string } }
+interface AuthRequest extends express.Request {
+  user?: { id: string; role: Role; impersonatedBy?: string; mustChangePassword?: boolean };
+}
 type JwtPayload = { id: string; role?: Role; tokenVersion?: number; impersonatedBy?: string; adminTokenVersion?: number };
 function signAccessToken(
   user: { id: string; role: Role; tokenVersion: number },
@@ -104,7 +107,7 @@ const auth = async (req: AuthRequest, res: express.Response, next: express.NextF
     const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
     const user = await prisma.user.findUnique({
       where: { id: payload.id },
-      select: { id: true, role: true, active: true, tokenVersion: true },
+      select: { id: true, role: true, active: true, tokenVersion: true, mustChangePassword: true },
     });
     if (!user || !user.active) return res.status(401).json({ message: 'Conta desativada ou inexistente.' });
     if (payload.tokenVersion !== user.tokenVersion) {
@@ -129,7 +132,21 @@ const auth = async (req: AuthRequest, res: express.Response, next: express.NextF
         console.info(`[impersonation] admin=${payload.impersonatedBy} atuando como=${user.id}(${user.role}) em ${req.method} ${req.originalUrl}`);
       }
     }
-    req.user = { id: user.id, role: user.role, ...(payload.impersonatedBy ? { impersonatedBy: payload.impersonatedBy } : {}) };
+    const allowedWhileMustChangePassword =
+      (req.method === 'GET' && /^\/api\/auth\/me\/?$/.test(req.path))
+      || (req.method === 'POST' && /^\/api\/auth\/(change-password|logout)\/?$/.test(req.path));
+    if (user.mustChangePassword && !payload.impersonatedBy && !allowedWhileMustChangePassword) {
+      return res.status(403).json({
+        message: 'Troque sua senha inicial antes de continuar.',
+        code: 'MUST_CHANGE_PASSWORD',
+      });
+    }
+    req.user = {
+      id: user.id,
+      role: user.role,
+      mustChangePassword: user.mustChangePassword,
+      ...(payload.impersonatedBy ? { impersonatedBy: payload.impersonatedBy } : {}),
+    };
     next();
   }
   catch { return res.status(401).json({ message: 'Sessão inválida ou expirada.' }); }
@@ -234,7 +251,7 @@ app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) =
     const refreshed = await prisma.user.update({
       where: { id: user.id },
       data: { failedLogins: 0, lockedUntil: null },
-      select: { id: true, name: true, email: true, role: true, tokenVersion: true },
+      select: { id: true, name: true, email: true, role: true, tokenVersion: true, mustChangePassword: true },
     });
     const token = signAccessToken(refreshed);
     res.json({
@@ -244,6 +261,7 @@ app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) =
         name: refreshed.name,
         email: refreshed.email,
         role: refreshed.role,
+        mustChangePassword: refreshed.mustChangePassword,
         permissions: await permissionsFor(refreshed.role),
         impersonationAvailable: adminImpersonationEnabled && refreshed.role === Role.ADMIN,
       },
@@ -252,6 +270,51 @@ app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) =
     console.error('Falha ao validar login:', error);
     res.status(503).json({ message:'Não foi possível validar o login. Confira se o PostgreSQL está ativo.' });
   }
+});
+app.post('/api/auth/change-password', auth, forbidDuringImpersonation, async (req: AuthRequest, res) => {
+  const parsed = z.object({
+    currentPassword: z.string().min(1),
+    newPassword: z.string().min(1),
+  }).safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ message: 'Informe a senha atual e a nova senha.' });
+  const policy = validatePassword(parsed.data.newPassword);
+  if (!policy.ok) return res.status(400).json({ message: policy.message });
+  if (parsed.data.currentPassword === parsed.data.newPassword) {
+    return res.status(400).json({ message: 'A nova senha deve ser diferente da senha atual.' });
+  }
+  const user = await prisma.user.findUnique({
+    where: { id: req.user!.id },
+    select: { id: true, passwordHash: true, role: true, name: true, email: true, tokenVersion: true },
+  });
+  if (!user) return res.status(401).json({ message: 'Conta desativada ou inexistente.' });
+  if (!(await bcrypt.compare(parsed.data.currentPassword, user.passwordHash))) {
+    return res.status(401).json({ message: 'Senha atual incorreta.' });
+  }
+  const updated = await prisma.user.update({
+    where: { id: user.id },
+    data: {
+      passwordHash: await bcrypt.hash(parsed.data.newPassword, 12),
+      mustChangePassword: false,
+      tokenVersion: { increment: 1 },
+      failedLogins: 0,
+      lockedUntil: null,
+    },
+    select: { id: true, name: true, email: true, role: true, tokenVersion: true, mustChangePassword: true },
+  });
+  const token = signAccessToken(updated);
+  res.json({
+    token,
+    user: {
+      id: updated.id,
+      name: updated.name,
+      email: updated.email,
+      role: updated.role,
+      mustChangePassword: updated.mustChangePassword,
+      permissions: await permissionsFor(updated.role),
+      impersonationAvailable: adminImpersonationEnabled && updated.role === Role.ADMIN,
+    },
+    message: 'Senha atualizada. Sessões anteriores foram encerradas.',
+  });
 });
 app.post('/api/auth/logout', auth, async (req: AuthRequest, res) => {
   // Invalida a sessão real (admin, se estiver em impersonation; senão o próprio usuário).
@@ -263,7 +326,7 @@ app.post('/api/auth/logout', auth, async (req: AuthRequest, res) => {
   res.json({ message: 'Sessão encerrada.' });
 });
 app.get('/api/auth/me', auth, async (req:AuthRequest,res) => {
-  const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true} });
+  const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true,mustChangePassword:true} });
   const administrator=req.user!.impersonatedBy?await prisma.user.findUnique({where:{id:req.user!.impersonatedBy},select:{id:true,name:true}}):null;
   res.json(user?{...user,permissions:await permissionsFor(user.role),impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN,...(administrator?{impersonatedBy:administrator}:{})}:null);
 });
@@ -313,15 +376,17 @@ app.post('/api/users', auth, allow(Role.ADMIN), async (req,res) => {
   const parsed=z.object({
     name:z.string().trim().min(2).max(120),
     email:z.string().trim().email().max(254),
-    password:z.string().min(8).max(100),
+    password:z.string().min(1).max(100),
     role:z.nativeEnum(Role),
   }).safeParse(req.body);
-  if(!parsed.success)return res.status(400).json({message:'Informe nome, e-mail, senha com pelo menos 8 caracteres e perfil.'});
+  if(!parsed.success)return res.status(400).json({message:`Informe nome, e-mail, senha com pelo menos ${PASSWORD_MIN_LENGTH} caracteres e perfil.`});
+  const policy=validatePassword(parsed.data.password);
+  if(!policy.ok)return res.status(400).json({message:policy.message});
   try {
     const {password,email,...fields}=parsed.data;
     const created=await prisma.user.create({
-      data:{...fields,email:email.toLowerCase(),passwordHash:await bcrypt.hash(password,12)},
-      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+      data:{...fields,email:email.toLowerCase(),passwordHash:await bcrypt.hash(password,12),mustChangePassword:true},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true},
     });
     res.status(201).json(created);
   } catch(error) {
@@ -334,13 +399,17 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
   const parsed=z.object({
     name:z.string().trim().min(2).max(120).optional(),
     email:z.string().trim().email().max(254).optional(),
-    password:z.string().min(8).max(100).optional(),
+    password:z.string().min(1).max(100).optional(),
     role:z.nativeEnum(Role).optional(),
     active:z.boolean().optional(),
   }).refine(data=>Object.keys(data).length>0).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:'Nenhuma alteração válida foi informada.'});
   if(req.params.id===req.user!.id&&(parsed.data.active===false||(parsed.data.role!==undefined&&parsed.data.role!==Role.ADMIN))) {
     return res.status(400).json({message:'Não é possível desativar ou remover seu próprio perfil de administrador.'});
+  }
+  if(parsed.data.password){
+    const policy=validatePassword(parsed.data.password);
+    if(!policy.ok)return res.status(400).json({message:policy.message});
   }
   const {password,email,...fields}=parsed.data;
   try {
@@ -354,9 +423,10 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
           tokenVersion:{increment:1},
           failedLogins:0,
           lockedUntil:null,
+          mustChangePassword:true,
         }:{}),
       },
-      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true},
     });
     res.json(updated);
   } catch(error) {

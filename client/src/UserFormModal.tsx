@@ -32,7 +32,7 @@ export default function UserFormModal({ form, loading, error, onChange, onSubmit
           <label>Nome completo<input autoFocus value={form.name} onChange={event => onChange('name', event.target.value)} minLength={2} required placeholder="Ex.: Maria da Silva" /></label>
           <label>E-mail institucional<input type="email" autoComplete="email" value={form.email} onChange={event => onChange('email', event.target.value)} required placeholder="nome@univc.br" /></label>
           <label>Perfil de acesso<select value={form.role} onChange={event => onChange('role', event.target.value)}>{roles.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
-          <label>{editing ? 'Nova senha (opcional)' : 'Senha inicial'}<input type="password" autoComplete="new-password" value={form.password} onChange={event => onChange('password', event.target.value)} minLength={8} required={!editing} placeholder={editing ? 'Deixe em branco para manter a senha atual' : 'Mínimo de 8 caracteres'} /></label>
+          <label>{editing ? 'Nova senha (opcional)' : 'Senha inicial'}<input type="password" autoComplete="new-password" value={form.password} onChange={event => onChange('password', event.target.value)} minLength={10} required={!editing} placeholder={editing ? 'Deixe em branco para manter a senha atual' : 'Mínimo de 10 caracteres'} /></label>
           {error && <div className="alert error">{error}</div>}
           <div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={loading}>{loading ? 'Salvando…' : editing ? 'Salvar alterações' : 'Criar usuário'}</button></div>
         </form>

@@ -74,7 +74,7 @@ describe('API integration & RBAC', () => {
   });
 
   it('impede professor de listar materiais de outro autor', async () => {
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
     const prof = await loginAs('TesteProfessor', 'TesteProf123');
     const subjects = (await (
       await fetch(`${baseUrl}/subjects`, { headers: { Authorization: `Bearer ${admin.token}` } })
@@ -107,7 +107,7 @@ describe('API integration & RBAC', () => {
   it('permite COORDENADOR ver gabarito (RN-04) e bloqueia auto-aprovacao pelo autor (RN-05)', async () => {
     const coord = await loginAs('TesteCoordenador', 'TesteCoord123');
     const prof = await loginAs('TesteProfessor', 'TesteProf123');
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
 
     const coordAssessments = (await (
       await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${coord.token}` } })
@@ -159,7 +159,7 @@ describe('API integration & RBAC', () => {
   it('permite editar avaliacao devolvida para rascunho e bloqueia edicao apos aprovacao (RN-01)', async () => {
     const prof = await loginAs('TesteProfessor', 'TesteProf123');
     const coord = await loginAs('TesteCoordenador', 'TesteCoord123');
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
     const subjects = (await (
       await fetch(`${baseUrl}/subjects`, { headers: { Authorization: `Bearer ${prof.token}` } })
     ).json()) as Array<{ id: string }>;
@@ -246,7 +246,7 @@ describe('API integration & RBAC', () => {
 
   it('bloqueia digitalizacao duplicada sem flag de substituicao (RN-06) e valida curso-periodo na disciplina (RN-12)', async () => {
     const apoio = await loginAs('TesteApoio', 'TesteApoio123');
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
 
     const courses = (await (
       await fetch(`${baseUrl}/courses`, { headers: { Authorization: `Bearer ${admin.token}` } })
@@ -322,7 +322,7 @@ describe('API integration & RBAC', () => {
   });
 
   it('permite CRUD completo da estrutura academica, importacao CSV e bloqueia exclusao com vinculos (UX-04)', async () => {
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
     const headers = { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' };
     const courseName = `Curso CSV Teste ${Date.now()}`;
 
@@ -370,7 +370,7 @@ describe('API integration & RBAC', () => {
   it('exige justificativa para retificar nota ja fechada e grava historico GradeChange (RN-08)', async () => {
     const apoio = await loginAs('TesteApoio', 'TesteApoio123');
     const prof = await loginAs('TesteProfessor', 'TesteProf123');
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
 
     const assessments = (await (
       await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
@@ -455,7 +455,7 @@ describe('API integration & RBAC', () => {
     });
     assert.equal(meAfterLogout.status, 401);
 
-    const admin = await loginAs('Teste', 'Teste123');
+    const admin = await loginAs('Teste', 'TesteAdmin12');
     const users = (await (
       await fetch(`${baseUrl}/users`, { headers: { Authorization: `Bearer ${admin.token}` } })
     ).json()) as Array<{ id: string; email: string }>;
@@ -474,6 +474,70 @@ describe('API integration & RBAC', () => {
       headers: { Authorization: `Bearer ${fresh.token}` },
     });
     assert.equal(meAfterPasswordChange.status, 401);
+
+    await prisma.user.update({
+      where: { id: professor!.id },
+      data: { mustChangePassword: false },
+    });
+  });
+
+  it('exige troca de senha inicial e bloqueia demais rotas (SEG-04)', async () => {
+    const email = `must-change-${Date.now()}@piaa.local`;
+    const passwordHash = await (await import('bcryptjs')).default.hash('SenhaInicial12', 12);
+    const created = await prisma.user.create({
+      data: {
+        name: 'Must Change',
+        email,
+        passwordHash,
+        role: 'PROFESSOR',
+        mustChangePassword: true,
+      },
+    });
+
+    try {
+      const loginRes = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'SenhaInicial12' }),
+      });
+      assert.equal(loginRes.status, 200);
+      const session = (await loginRes.json()) as { token: string; user: { mustChangePassword: boolean } };
+      assert.equal(session.user.mustChangePassword, true);
+
+      const blocked = await fetch(`${baseUrl}/dashboard`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      assert.equal(blocked.status, 403);
+      assert.equal(((await blocked.json()) as { code?: string }).code, 'MUST_CHANGE_PASSWORD');
+
+      const weak = await fetch(`${baseUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: 'SenhaInicial12', newPassword: 'Teste123' }),
+      });
+      assert.equal(weak.status, 400);
+
+      const changed = await fetch(`${baseUrl}/auth/change-password`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ currentPassword: 'SenhaInicial12', newPassword: 'SenhaForte!2026' }),
+      });
+      assert.equal(changed.status, 200);
+      const next = (await changed.json()) as { token: string; user: { mustChangePassword: boolean } };
+      assert.equal(next.user.mustChangePassword, false);
+
+      const oldToken = await fetch(`${baseUrl}/auth/me`, {
+        headers: { Authorization: `Bearer ${session.token}` },
+      });
+      assert.equal(oldToken.status, 401);
+
+      const allowed = await fetch(`${baseUrl}/dashboard`, {
+        headers: { Authorization: `Bearer ${next.token}` },
+      });
+      assert.equal(allowed.status, 200);
+    } finally {
+      await prisma.user.delete({ where: { id: created.id } });
+    }
   });
 
   it('bloqueia a conta apos 10 falhas de login consecutivas (SEG-03)', async () => {

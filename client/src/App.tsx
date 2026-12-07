@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Activity, Archive, BookOpen, BrainCircuit, Check, ChevronDown, ClipboardList, Clock, CloudUpload, Eye, FileCheck2, FilePlus2, FileText, FolderTree, GraduationCap, HelpCircle, LayoutDashboard, LogOut, Menu, Pencil, Plus, Search, Settings, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import LoginPanel from './LoginPanel';
+import ForcedPasswordChange from './ForcedPasswordChange';
 import UsersPage from './UsersPage';
 import UserFormModal from './UserFormModal';
 import SystemSettingsPage, { type AdminSettings, type AdminServiceStatus } from './SystemSettingsPage';
@@ -9,7 +10,7 @@ import RolePermissionsPage, { type PermissionMatrix } from './RolePermissionsPag
 import AcademicStructurePage, { type AcademicCourse } from './AcademicStructurePage';
 
 type Role='ADMIN'|'PROFESSOR'|'APOIO'|'COORDENADOR'|'STUDENT';
-type User={id:string;name:string;email:string;role:Role;permissions?:string[];impersonationAvailable?:boolean;impersonatedBy?:string|{id:string;name:string}};
+type User={id:string;name:string;email:string;role:Role;permissions?:string[];mustChangePassword?:boolean;impersonationAvailable?:boolean;impersonatedBy?:string|{id:string;name:string}};
 type ManagedUser=User&{active:boolean;createdAt:string};
 type Assessment={id:string;title:string;subjectId?:string;semester:string;year:number;status:string;professorId?:string;reviewNotes?:string|null;subject:{name:string;course?:{name:string};period?:{label:string}};questions?:{id:string;statement:string;type:string;points:number;answerKey?:string|null;rubric?:string|null;options?:{id:string;label?:string|null;text:string;isCorrect?:boolean}[]}[]};
 type Content={id:string;title:string;professorId?:string;description?:string;fileName?:string|null;hasFile?:boolean;extractedText?:string|null;extractionStatus?:string;extractionError?:string|null;subject:{name:string;course?:{name:string};period?:{label:string}};createdAt:string};
@@ -48,7 +49,7 @@ export default function App(){
  const [assessmentSubmitStatus,setAssessmentSubmitStatus]=useState<'DRAFT'|'PENDING_REVIEW'>('PENDING_REVIEW');
  const [previewContent,setPreviewContent]=useState<Content|null>(null);
  const [assessmentMode,setAssessmentMode]=useState<'manual'|'auto'|'import'>('manual'); const [questionCounts,setQuestionCounts]=useState({objective:5,essay:2}); const [assessmentImportFile,setAssessmentImportFile]=useState<File|null>(null); const [importingAssessment,setImportingAssessment]=useState(false);
- const [login,setLogin]=useState({email:'Teste',password:'Teste123'});
+ const [login,setLogin]=useState({email:'Teste',password:'TesteAdmin12'});
  const [contentForm,setContentForm]=useState({title:'',description:'',subjectId:''}); const [contentFile,setContentFile]=useState<File|null>(null);
  const [assessmentForm,setAssessmentForm]=useState<AssessmentForm>({title:'',subjectId:'',semester:'2026/2',year:2026,questions:[blankAssessmentQuestion()]});
  const [userForm,setUserForm]=useState<{id:string;name:string;email:string;password:string;role:Role}>({id:'',name:'',email:'',password:'',role:'PROFESSOR'});
@@ -89,6 +90,7 @@ export default function App(){
  async function toggleUserActive(account:ManagedUser){try{await request(`/users/${account.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!account.active})});setNotice(account.active?'Acesso do usuário desativado.':'Acesso do usuário reativado.');await load();}catch(e){setError((e as Error).message);}}
  async function removeUser(account:ManagedUser){if(!window.confirm(`Remover a conta de ${account.name}? Se houver avaliações ou materiais associados, o acesso será desativado e os dados preservados.`))return;try{const result=await request(`/users/${account.id}`,{method:'DELETE'});setNotice(result.message);await load();}catch(e){setError((e as Error).message);}}
  if(!token||!user)return <LoginPanel login={login} error={error} loading={loading} onLogin={doLogin} onChange={(field,value)=>setLogin(current=>({...current,[field]:value}))}/>;
+ if(user.mustChangePassword)return <ForcedPasswordChange userName={user.name} loading={loading} error={error} onLogout={()=>void logout()} onSubmit={async(currentPassword,newPassword)=>{setLoading(true);setError('');try{const data=await request('/auth/change-password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({currentPassword,newPassword})});localStorage.setItem('piaa_token',data.token);setToken(data.token);setUser(data.user);setNotice(data.message||'Senha atualizada.');}catch(e){setError((e as Error).message);}finally{setLoading(false);}}}/>;
  if(user.role==='STUDENT')return <>{user.impersonatedBy&&<div className="impersonation-banner student-impersonation"><ShieldCheck size={17}/><span>Visualização temporária como <b>Aluno</b> ({user.name}).</span><button className="secondary" onClick={returnToAdministrator}>Voltar ao administrador</button></div>}<StudentPortal user={user} onLogout={logout}/></>;
    const nav=[...(can('VIEW_DASHBOARD')?[{id:'dashboard',label:'Visão geral',icon:LayoutDashboard}]:[]),...(can('VIEW_ASSESSMENTS')||can('CREATE_ASSESSMENTS')?[{id:'assessments',label:'Avaliações',icon:ClipboardList}]:[]),...(can('VIEW_MATERIALS')||can('MANAGE_MATERIALS')?[{id:'contents',label:'Materiais',icon:Archive}]:[]),...(can('VIEW_SUBMISSIONS')||can('UPLOAD_SCANS')||can('REVIEW_ANSWERS')?[{id:'submissions',label:'Provas digitalizadas',icon:CloudUpload}]:[]),...(can('MANAGE_COURSES')?[{id:'structure',label:'Cursos e disciplinas',icon:FolderTree}]:[]),...(user.role==='ADMIN'?[{id:'users',label:'Usuários e acessos',icon:Users},{id:'settings',label:'Configurações',icon:Settings},{id:'permissions',label:'Permissões',icon:ShieldCheck}]:[])];
  const filteredAssessments=assessments.filter(a=>`${a.title} ${a.subject?.name||''}`.toLowerCase().includes(search.toLowerCase()));

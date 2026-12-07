@@ -50,6 +50,9 @@ async function writeAnsweredPdf(filePath:string,title:string,responses:string[])
 }
 
 async function main(){
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('seed:demo bloqueado em produção (SEG-04).');
+  }
   const demoUsers = [
     { email: 'testeprofessor@piaa.local', name: 'Teste Professor', role: Role.PROFESSOR, password: process.env.DEMO_PROFESSOR_PASSWORD || 'TesteProf123' },
     { email: 'testeapoio@piaa.local', name: 'Teste Apoio', role: Role.APOIO, password: process.env.DEMO_APOIO_PASSWORD || 'TesteApoio123' },

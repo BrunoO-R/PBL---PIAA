@@ -13,13 +13,14 @@ export const PERMISSION_CATALOG: { key: PermissionKey; label: string; descriptio
   { key: PermissionKey.VIEW_SUBMISSIONS, label: 'Consultar digitalizações', description: 'Ver provas recebidas e seu processamento.' },
   { key: PermissionKey.UPLOAD_SCANS, label: 'Enviar digitalizações', description: 'Enviar PDFs de provas respondidas.' },
   { key: PermissionKey.REVIEW_ANSWERS, label: 'Conferir respostas e notas', description: 'Editar transcrições, notas e feedback.' },
+  { key: PermissionKey.VIEW_ANSWER_KEY, label: 'Visualizar gabarito e rubrica', description: 'Ver alternativas corretas, critérios de correção e sugestões de nota.' },
   { key: PermissionKey.USE_AI, label: 'Solicitar recursos de IA', description: 'Gerar questões e pedir sugestões de correção quando configuradas.' },
 ];
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, 'ADMIN'>, PermissionKey[]> = {
-  [Role.PROFESSOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.USE_AI],
+  [Role.PROFESSOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.VIEW_ANSWER_KEY,PermissionKey.USE_AI],
   [Role.APOIO]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.UPLOAD_SCANS],
-  [Role.COORDENADOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.USE_AI],
+  [Role.COORDENADOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.VIEW_ANSWER_KEY,PermissionKey.USE_AI],
   [Role.STUDENT]: [],
 };
 
@@ -30,11 +31,11 @@ export const ROLE_LABELS: Record<Exclude<Role, 'ADMIN'>, string> = {
 export const PERMISSION_DEPENDENCIES: [PermissionKey, PermissionKey[]][] = [
   [PermissionKey.MANAGE_MATERIALS, [PermissionKey.VIEW_MATERIALS]],
   [PermissionKey.CREATE_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS, PermissionKey.VIEW_MATERIALS]],
-  [PermissionKey.REVIEW_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS]],
+  [PermissionKey.REVIEW_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS, PermissionKey.VIEW_ANSWER_KEY]],
   [PermissionKey.SEND_TO_SUPPORT, [PermissionKey.VIEW_ASSESSMENTS]],
   [PermissionKey.DOWNLOAD_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS]],
   [PermissionKey.UPLOAD_SCANS, [PermissionKey.VIEW_ASSESSMENTS, PermissionKey.VIEW_SUBMISSIONS]],
-  [PermissionKey.REVIEW_ANSWERS, [PermissionKey.VIEW_SUBMISSIONS]],
+  [PermissionKey.REVIEW_ANSWERS, [PermissionKey.VIEW_SUBMISSIONS, PermissionKey.VIEW_ANSWER_KEY]],
   [PermissionKey.MANAGE_COURSES, [PermissionKey.VIEW_MATERIALS]],
 ];
 

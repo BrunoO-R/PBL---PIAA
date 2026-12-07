@@ -103,4 +103,56 @@ describe('API integration & RBAC', () => {
       });
     }
   });
+
+  it('permite COORDENADOR ver gabarito (RN-04) e bloqueia auto-aprovacao pelo autor (RN-05)', async () => {
+    const coord = await loginAs('TesteCoordenador', 'TesteCoord123');
+    const prof = await loginAs('TesteProfessor', 'TesteProf123');
+    const admin = await loginAs('Teste', 'Teste123');
+
+    const coordAssessments = (await (
+      await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${coord.token}` } })
+    ).json()) as Array<{ id: string; status: string; professorId: string; questions: Array<{ type: string; answerKey: string | null }> }>;
+    const hasObjectiveKey = coordAssessments.some(a =>
+      a.questions.some(q => q.type === 'OBJECTIVE' && q.answerKey !== null),
+    );
+    assert.ok(hasObjectiveKey, 'COORDENADOR deveria enxergar o gabarito com VIEW_ANSWER_KEY');
+
+    const subjects = (await (
+      await fetch(`${baseUrl}/subjects`, { headers: { Authorization: `Bearer ${prof.token}` } })
+    ).json()) as Array<{ id: string }>;
+    const created = (await (
+      await fetch(`${baseUrl}/assessments`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'TEMP RN05 QUATRO OLHOS',
+          subjectId: subjects[0].id,
+          semester: '2026/2',
+          year: 2026,
+          questions: [{ statement: 'Pergunta de teste RN-05?', type: 'ESSAY', points: 5, rubric: 'Critério.' }],
+        }),
+      })
+    ).json()) as { id: string };
+
+    try {
+      const selfApprove = await fetch(`${baseUrl}/assessments/${created.id}/status`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED' }),
+      });
+      assert.equal(selfApprove.status, 403, 'Autor nao deve auto-aprovar quando requireIndependentReview=true');
+
+      const coordApprove = await fetch(`${baseUrl}/assessments/${created.id}/status`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${coord.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'APPROVED' }),
+      });
+      assert.equal(coordApprove.status, 200, 'Coordenador deve conseguir aprovar a prova de outro autor');
+    } finally {
+      await fetch(`${baseUrl}/assessments/${created.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      });
+    }
+  });
 });

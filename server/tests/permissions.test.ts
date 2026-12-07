@@ -14,8 +14,14 @@ describe('permissions catalog & dependencies', () => {
     }
   });
 
-  it('inclui SEND_TO_SUPPORT para PROFESSOR e rejeita combinacoes incompletas', () => {
+  it('inclui SEND_TO_SUPPORT para PROFESSOR, VIEW_ANSWER_KEY para COORDENADOR e rejeita combinacoes incompletas', () => {
     assert.ok(DEFAULT_ROLE_PERMISSIONS[Role.PROFESSOR].includes(PermissionKey.SEND_TO_SUPPORT));
+    assert.ok(DEFAULT_ROLE_PERMISSIONS[Role.COORDENADOR].includes(PermissionKey.VIEW_ANSWER_KEY));
+    assert.ok(!DEFAULT_ROLE_PERMISSIONS[Role.APOIO].includes(PermissionKey.VIEW_ANSWER_KEY));
+    assert.match(
+      validatePermissionDependencies([PermissionKey.REVIEW_ASSESSMENTS, PermissionKey.VIEW_ASSESSMENTS]) || '',
+      /REVIEW_ASSESSMENTS depende de.*VIEW_ANSWER_KEY/,
+    );
     assert.match(
       validatePermissionDependencies([PermissionKey.CREATE_ASSESSMENTS]) || '',
       /CREATE_ASSESSMENTS depende de/,

@@ -1,6 +1,6 @@
 import { Activity, BrainCircuit, Database, FileSearch, Save, Server, ShieldCheck } from 'lucide-react';
 
-export type AdminSettings={institutionName:string;defaultSemester:string;defaultYear:number;localOcrEnabled:boolean;updatedAt?:string;updatedById?:string|null};
+export type AdminSettings={institutionName:string;defaultSemester:string;defaultYear:number;localOcrEnabled:boolean;requireIndependentReview:boolean;updatedAt?:string;updatedById?:string|null};
 export type AdminServiceStatus={api:string;database:string;localOcr:string;ai:{provider:string;enabled:boolean}};
 
 export default function SystemSettingsPage({settings,services,saving,onChange,onSave}:{settings:AdminSettings;services:AdminServiceStatus;saving:boolean;onChange:(field:keyof AdminSettings,value:string|number|boolean)=>void;onSave:(event:React.FormEvent)=>void}){
@@ -12,6 +12,7 @@ export default function SystemSettingsPage({settings,services,saving,onChange,on
     <label>Nome da instituição<input value={settings.institutionName} maxLength={120} onChange={e=>onChange('institutionName',e.target.value)} required/></label>
     <div className="two-fields"><label>Semestre padrão<input value={settings.defaultSemester} maxLength={20} onChange={e=>onChange('defaultSemester',e.target.value)} required placeholder="Ex.: 2026/2"/></label><label>Ano padrão<input type="number" min="2000" max="2200" value={settings.defaultYear} onChange={e=>onChange('defaultYear',Number(e.target.value))} required/></label></div>
     <label className="settings-toggle"><span><b>OCR local para provas digitalizadas</b><small>Processa os PDFs no servidor, sem enviar os arquivos a um serviço externo.</small></span><input type="checkbox" checked={settings.localOcrEnabled} onChange={e=>onChange('localOcrEnabled',e.target.checked)}/></label>
+    <label className="settings-toggle"><span><b>Exigir revisão independente na aprovação (quatro olhos)</b><small>Impede que o próprio autor aprove sua avaliação (exceto Administrador). Desative apenas em disciplinas sem segundo revisor.</small></span><input type="checkbox" checked={settings.requireIndependentReview} onChange={e=>onChange('requireIndependentReview',e.target.checked)}/></label>
     <div className="settings-save"><button className="primary" disabled={saving}><Save size={16}/>{saving?'Salvando...':'Salvar ajustes'}</button>{settings.updatedAt&&<small>Última atualização: {new Date(settings.updatedAt).toLocaleString('pt-BR')}</small>}</div>
    </form>
   </section>

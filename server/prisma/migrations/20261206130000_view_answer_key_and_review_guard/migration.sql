@@ -1,0 +1,4 @@
+ALTER TYPE "PermissionKey" ADD VALUE IF NOT EXISTS 'VIEW_ANSWER_KEY';
+
+ALTER TABLE "SystemSetting"
+  ADD COLUMN IF NOT EXISTS "requireIndependentReview" BOOLEAN NOT NULL DEFAULT true;

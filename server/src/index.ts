@@ -103,7 +103,29 @@ const upload = multer({ storage, limits: { fileSize: 15 * 1024 * 1024 }, fileFil
 } });
 const scanUpload = multer({ storage, limits: { fileSize: 20 * 1024 * 1024 }, fileFilter: (_req,file,cb) => cb(null,file.mimetype==='application/pdf') });
 
+function sanitizeQuestion<T extends { answerKey?: string | null; rubric?: string | null; options?: Array<{ isCorrect?: boolean }> }>(
+  question: T,
+  canSeeAnswerKey: boolean,
+) {
+  if (canSeeAnswerKey) return question;
+  return {
+    ...question,
+    answerKey: null,
+    rubric: null,
+    options: question.options?.map(({ isCorrect, ...option }) => option),
+  };
+}
+
 app.get('/api/health', (_req,res) => res.json({ status:'ok', service:'PIAA API' }));
+app.get('/api/settings/academic', auth, async (_req, res) => {
+  const settings = await prisma.systemSetting.upsert({
+    where: { id: 'main' },
+    create: { localOcrEnabled: config.localOcrEnabled },
+    update: {},
+    select: { institutionName: true, defaultSemester: true, defaultYear: true, requireIndependentReview: true },
+  });
+  res.json(settings);
+});
 app.get('/api/ai/status',auth,requirePermission(PermissionKey.USE_AI),(_req,res)=>res.json({provider:config.aiProvider,enabled:config.aiProvider==='openai'&&Boolean(config.openAiApiKey&&config.aiModel)}));
 app.get('/api/admin/settings',auth,allow(Role.ADMIN),async(_req,res)=>{
   const [settings,database]=await Promise.all([
@@ -114,9 +136,9 @@ app.get('/api/admin/settings',auth,allow(Role.ADMIN),async(_req,res)=>{
   res.json({settings,services:{api:'online',database:Array.isArray(database)?'connected':'unavailable',localOcr:settings.localOcrEnabled?'enabled':'disabled',ai:{provider,enabled:aiEnabled}}});
 });
 app.put('/api/admin/settings',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
-  const p=z.object({institutionName:z.string().trim().min(2).max(120),defaultSemester:z.string().trim().min(1).max(20),defaultYear:z.number().int().min(2000).max(2200),localOcrEnabled:z.boolean()}).safeParse(req.body);
-  if(!p.success)return res.status(400).json({message:'Revise o nome da instituição, semestre, ano e estado do OCR.'});
-  const settings=await prisma.systemSetting.upsert({where:{id:'main'},create:{...p.data,updatedById:req.user!.id},update:{...p.data,updatedById:req.user!.id}});res.json(settings);
+  const p=z.object({institutionName:z.string().trim().min(2).max(120),defaultSemester:z.string().trim().min(1).max(20),defaultYear:z.number().int().min(2000).max(2200),localOcrEnabled:z.boolean(),requireIndependentReview:z.boolean().optional()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Revise o nome da instituição, semestre, ano e opções administrativas.'});
+  const settings=await prisma.systemSetting.upsert({where:{id:'main'},create:{...p.data,requireIndependentReview:p.data.requireIndependentReview??true,updatedById:req.user!.id},update:{...p.data,updatedById:req.user!.id}});res.json(settings);
 });
 app.post('/api/auth/login', async (req,res) => {
   try {
@@ -286,10 +308,11 @@ app.post('/api/contents', auth, requirePermission(PermissionKey.MANAGE_MATERIALS
   res.status(201).json(item);
 });
 app.get('/api/assessments', auth, requirePermission(PermissionKey.VIEW_ASSESSMENTS), async (req:AuthRequest,res) => {
-  // Avaliações são visíveis a todos os professores com VIEW_ASSESSMENTS;
-  // o perfil pode trabalhar em conjunto com coordenação e apoio no mesmo fluxo.
-  const items=await prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
-  res.json(items.map(item=>({...item,questions:item.questions.map(question=>req.user!.role===Role.ADMIN||req.user!.role===Role.PROFESSOR?question:{...question,answerKey:null,rubric:null,options:question.options.map(({isCorrect,...option})=>option)})})));
+  const [items,canSeeAnswerKey]=await Promise.all([
+    prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}}),
+    userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
+  ]);
+  res.json(items.map(item=>({...item,questions:item.questions.map(question=>sanitizeQuestion(question,canSeeAnswerKey))})));
 });
 app.delete('/api/assessments/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{_count:{select:{submissions:true}}}});
@@ -349,6 +372,12 @@ app.patch('/api/assessments/:id/status', auth, async (req:AuthRequest,res) => {
   }
   if(current.status===AssessmentStatus.PENDING_REVIEW&&p.data.status===AssessmentStatus.DRAFT&&!p.data.reviewNotes){
     return res.status(400).json({message:'Informe as observações de revisão ao devolver a avaliação para rascunho.'});
+  }
+  if(p.data.status===AssessmentStatus.APPROVED&&req.user!.role!==Role.ADMIN&&current.professorId===req.user!.id){
+    const settings=await prisma.systemSetting.findUnique({where:{id:'main'},select:{requireIndependentReview:true}});
+    if(settings?.requireIndependentReview??true){
+      return res.status(403).json({message:'A aprovação exige revisão independente por outra pessoa (coordenação ou outro docente).'});
+    }
   }
   const isReviewAction=current.status===AssessmentStatus.PENDING_REVIEW&&(p.data.status===AssessmentStatus.APPROVED||p.data.status===AssessmentStatus.DRAFT);
   res.json(await prisma.assessment.update({
@@ -410,10 +439,11 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
   res.status(201).json(submission);
 });
 app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIONS), async (req:AuthRequest,res) => {
-  const items=await prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}}}}},orderBy:{createdAt:'desc'}});
-  const canSeeAnswerKey=req.user!.role===Role.ADMIN||req.user!.role===Role.PROFESSOR;
-  const protectQuestion=(question:any)=>canSeeAnswerKey?question:{...question,answerKey:null,rubric:null,options:question.options?.map(({isCorrect,...option}:any)=>option)};
-  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(protectQuestion)},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null}),question:protectQuestion(answer.question)}))})));
+  const [items,canSeeAnswerKey]=await Promise.all([
+    prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}}}}},orderBy:{createdAt:'desc'}}),
+    userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
+  ]);
+  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(q=>sanitizeQuestion(q,canSeeAnswerKey))},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null}),question:sanitizeQuestion(answer.question,canSeeAnswerKey)}))})));
 });
 app.delete('/api/submissions/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});

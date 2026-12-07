@@ -59,8 +59,8 @@ Execute tudo **antes** de entrar na apresentação para não depender da rede da
 
 ### Bloco 3 — Revisão, Envio ao Apoio e Prova Imprimível (~2 min · Pessoa 3)
 1. Na lista de avaliações, abrir **Ver conteúdo** na `AVALIAÇÃO TESTE 01 — Fundamentos de Sistemas` (`Aguardando revisão`).
-2. Mostrar que o gabarito e os critérios de correção aparecem para o docente, além do campo de **Observações da revisão** (obrigatório caso a prova seja devolvida para rascunho).
-3. Clicar em **Aprovar avaliação** e, em seguida, clicar em **Enviar ao apoio** (demonstrando que o próprio Professor já possui `SEND_TO_SUPPORT` para encaminhar a prova aprovada).
+2. Mostrar que a regra de **revisão independente (quatro olhos)** impede o autor de auto-aprovar a própria prova. Trocar para **Teste Coordenador** (que agora possui `VIEW_ANSWER_KEY` e vê o gabarito e a rubrica!) e clicar em **Aprovar avaliação**.
+3. Em seguida, como **Teste Professor** (ou **Teste Coordenador**), clicar em **Enviar ao apoio** (demonstrando que o Professor possui `SEND_TO_SUPPORT` para encaminhar a prova aprovada).
 4. Trocar no **Testar perfil** para **Teste Apoio**:
    - Mostrar que em **Ver conteúdo** o Apoio **não vê o gabarito nem a rubrica** (filtrados no back-end).
    - Clicar em **Baixar PDF** e abrir o PDF gerado pelo `PDFKit`: cabeçalho institucional, alternativas limpas nas objetivas e linhas pautadas nas discursivas, pronto para impressão.

@@ -53,8 +53,8 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **RN-01** `(P1 · G)` — Permitir edição de avaliação (`PUT /api/assessments/:id`, modal em modo edição e exibição de `reviewNotes`)
 - [x] **RN-02** `(P1 · P)` — Permitir criar avaliação como rascunho (`DRAFT`) ou enviar direto para revisão (`PENDING_REVIEW`)
 - [x] **RN-03** `(P1 · P)` — Corrigir permissão de `DRAFT → PENDING_REVIEW` para `CREATE_ASSESSMENTS` (autor) e exigir `reviewNotes` ao devolver
-- [ ] **RN-04** `(P1 · M)` — Criar permissão `VIEW_ANSWER_KEY` para controlar visibilidade do gabarito (incluindo `COORDENADOR`)
-- [ ] **RN-05** `(P1 · P)` — Impedir auto-aprovação da prova pelo próprio autor (`requireIndependentReview` configurável em `SystemSetting`)
+- [x] **RN-04** `(P1 · M)` — Criar permissão `VIEW_ANSWER_KEY` para controlar visibilidade do gabarito (incluindo `COORDENADOR`)
+- [x] **RN-05** `(P1 · P)` — Impedir auto-aprovação da prova pelo próprio autor (`requireIndependentReview` configurável em `SystemSetting`)
 - [ ] **RN-06** `(P1 · P)` — Garantir apenas uma digitalização por aluno/prova (`@@unique([assessmentId, studentCode])` + substituição)
 - [ ] **RN-07** `(P1 · G)` — Modelos `Student`, `ClassGroup` e `Enrollment`, importação CSV de alunos e autocomplete na digitalização
 - [ ] **RN-08** `(P1 · M)` — Histórico de alterações de notas pós-fechamento (`GradeChange` com motivo obrigatório)

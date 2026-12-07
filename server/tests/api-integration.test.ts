@@ -278,6 +278,17 @@ describe('API integration & RBAC', () => {
       await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
     ).json()) as Array<{ id: string; status: string }>;
     const sent = assessments.find(a => a.status === 'SENT_TO_SUPPORT')!;
+    const sentAssessment = await prisma.assessment.findUnique({ where: { id: sent.id }, select: { classId: true } });
+    const enrolledStudent = await prisma.user.findFirst({
+      where: {
+        role: 'STUDENT',
+        active: true,
+        ...(sentAssessment?.classId ? { classId: sentAssessment.classId } : {}),
+      },
+      select: { matriculation: true },
+    });
+    const studentCode = enrolledStudent?.matriculation;
+    assert.ok(studentCode, 'A avaliação enviada ao apoio deve ter um aluno matriculado para o teste.');
 
     const minimalPdf = Buffer.from(
       '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
@@ -285,7 +296,7 @@ describe('API integration & RBAC', () => {
     const makeFd = (replaceExisting = false) => {
       const fd = new FormData();
       fd.append('file', new Blob([minimalPdf], { type: 'application/pdf' }), 'scan.pdf');
-      fd.append('studentCode', 'DUP-TEST-001');
+      fd.append('studentCode', studentCode);
       if (replaceExisting) fd.append('replaceExisting', 'true');
       return fd;
     };
@@ -376,12 +387,23 @@ describe('API integration & RBAC', () => {
       await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
     ).json()) as Array<{ id: string; status: string }>;
     const sent = assessments.find(a => a.status === 'SENT_TO_SUPPORT')!;
+    const sentAssessment = await prisma.assessment.findUnique({ where: { id: sent.id }, select: { classId: true } });
+    const enrolledStudent = await prisma.user.findFirst({
+      where: {
+        role: 'STUDENT',
+        active: true,
+        ...(sentAssessment?.classId ? { classId: sentAssessment.classId } : {}),
+      },
+      select: { matriculation: true },
+    });
+    const studentCode = enrolledStudent?.matriculation;
+    assert.ok(studentCode, 'A avaliação enviada ao apoio deve ter um aluno matriculado para o teste.');
     const minimalPdf = Buffer.from(
       '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
     );
     const fd = new FormData();
     fd.append('file', new Blob([minimalPdf], { type: 'application/pdf' }), 'rn08.pdf');
-    fd.append('studentCode', 'RN08-ALUNO-01');
+    fd.append('studentCode', studentCode);
 
     const created = (await (
       await fetch(`${baseUrl}/assessments/${sent.id}/submissions`, {

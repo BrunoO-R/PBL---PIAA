@@ -157,7 +157,7 @@ model Question {
   id           String       @id @default(cuid())
   statement    String
   type         QuestionType
-  points       Float
+  points       Decimal      @db.Decimal(5, 2)
   position     Int          @default(0)
   answerKey    String?
   rubric       String?
@@ -184,7 +184,7 @@ model Submission {
   fileName     String?
   mimeType     String?
   status       SubmissionStatus @default(UPLOADED)
-  totalScore   Float?
+  totalScore   Decimal?         @db.Decimal(5, 2)
   transcriptionText String? @db.Text
   processingEngine String?
   processedAt DateTime?
@@ -201,11 +201,11 @@ model Answer {
   questionId      String
   submissionId    String
   transcribedText String?
-  awardedScore    Float?
+  awardedScore    Decimal?   @db.Decimal(5, 2)
   feedback        String?
   needsHumanReview Boolean   @default(false)
   selectedOptionLabel String?
-  suggestedScore Float?
+  suggestedScore Decimal?    @db.Decimal(5, 2)
   confidence Float?
   reviewedById String?
   reviewedAt DateTime?
@@ -220,8 +220,8 @@ model Answer {
 model GradeChange {
   id          String   @id @default(cuid())
   answerId    String
-  oldScore    Float
-  newScore    Float
+  oldScore    Decimal  @db.Decimal(5, 2)
+  newScore    Decimal  @db.Decimal(5, 2)
   reason      String   @db.Text
   changedById String?
   createdAt   DateTime @default(now())

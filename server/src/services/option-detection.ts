@@ -1,5 +1,5 @@
 export type ObjectiveQuestionLike = {
-  points: number;
+  points: number | string | { toString(): string };
   answerKey?: string | null;
   options?: { label?: string | null; isCorrect: boolean }[];
 };
@@ -50,9 +50,10 @@ export function evaluateObjectiveAnswer(
     return { selectedOptionLabel, suggestedScore: null, feedback: null };
   }
   const isCorrect = selectedOptionLabel === correctLabel;
+  const points = Number(Number(question.points).toFixed(2));
   return {
     selectedOptionLabel,
-    suggestedScore: isCorrect ? question.points : 0,
+    suggestedScore: isCorrect ? points : 0,
     feedback: isCorrect
       ? `Correção automática: alternativa ${selectedOptionLabel} coincide com o gabarito (${correctLabel}).`
       : `Correção automática: alternativa ${selectedOptionLabel} diverge do gabarito (${correctLabel}).`,

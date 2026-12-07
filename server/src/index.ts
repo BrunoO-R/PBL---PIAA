@@ -22,6 +22,7 @@ import { parseAssessmentText } from './services/assessment-import.js';
 import { requiredPermissionForTransition } from './services/assessment-workflow.js';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS, validatePermissionDependencies } from './services/permissions.js';
 import { PASSWORD_MIN_LENGTH, validatePassword } from './services/password-policy.js';
+import { moneySum, serializeMoney, toMoney } from './lib/money.js';
 
 const app = express();
 const prisma = new PrismaClient();
@@ -611,7 +612,7 @@ app.get('/api/assessments', auth, requirePermission(PermissionKey.VIEW_ASSESSMEN
     prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}}),
     userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
   ]);
-  res.json(items.map(item=>({...item,questions:item.questions.map(question=>sanitizeQuestion(question,canSeeAnswerKey))})));
+  res.json(serializeMoney(items.map(item=>({...item,questions:item.questions.map(question=>sanitizeQuestion(question,canSeeAnswerKey))}))));
 });
 app.delete('/api/assessments/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{_count:{select:{submissions:true}}}});
@@ -642,7 +643,7 @@ app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESS
   const {questions,status,...data}=p.data;
   const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},select:{id:true}});
   const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true},orderBy:{position:'asc'}},subject:true,sourceContents:{select:{id:true,title:true}}}});
-  res.status(201).json(assessment);
+  res.status(201).json(serializeMoney(assessment));
 });
 
 app.put('/api/assessments/:id', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), async (req:AuthRequest,res) => {
@@ -684,7 +685,7 @@ app.put('/api/assessments/:id', auth, requirePermission(PermissionKey.CREATE_ASS
       include:{questions:{include:{options:true},orderBy:{position:'asc'}},subject:true,sourceContents:{select:{id:true,title:true}}},
     });
   });
-  res.json(updated);
+  res.json(serializeMoney(updated));
 });
 app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_ASSESSMENTS),upload.single('file') as unknown as express.RequestHandler,async(req:AuthRequest,res)=>{
   if(!req.file)return res.status(400).json({message:'Selecione um arquivo PDF, DOCX ou PPTX para importar.'});
@@ -713,7 +714,7 @@ app.post('/api/assessments/generate', auth, requirePermission(PermissionKey.CREA
   try{
     const questions=await generateQuestionsFromMaterials({model,apiKey,title:p.data.title,semester:p.data.semester,course:subject.course.name,subject:subject.name,objectiveCount:p.data.objectiveCount,essayCount:p.data.essayCount,sources});
     const assessment=await prisma.assessment.create({data:{title:p.data.title,subjectId:subject.id,semester:p.data.semester,year:p.data.year,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,generationProvider:provider,generationModel:model,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((question,position)=>({statement:question.statement,type:question.type,points:question.points,position,answerKey:question.answerKey||undefined,rubric:question.rubric||undefined,options:{create:question.options}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
-    return res.status(201).json(assessment);
+    return res.status(201).json(serializeMoney(assessment));
   }catch(error){console.error('Falha na geração assistida:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível gerar a avaliação. Revise o material ou a configuração do provedor.'});}
 });
 app.patch('/api/assessments/:id/status', auth, async (req:AuthRequest,res) => {
@@ -818,7 +819,7 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
       const oldSafeFile=resolveUploadPath(existingSubmission.filePath);
       if(oldSafeFile)await unlinkQuietly(oldSafeFile);
     }
-    res.status(201).json(submission);
+    res.status(201).json(serializeMoney(submission));
   } catch (error) {
     await unlinkQuietly(req.file.path);
     if((error as {code?:string}).code==='P2002'){
@@ -832,7 +833,7 @@ app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIO
     prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}},gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}},orderBy:{createdAt:'desc'}}),
     userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
   ]);
-  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(q=>sanitizeQuestion(q,canSeeAnswerKey))},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null,gradeChanges:[]}),question:sanitizeQuestion(answer.question,canSeeAnswerKey)}))})));
+  res.json(serializeMoney(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(q=>sanitizeQuestion(q,canSeeAnswerKey))},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null,gradeChanges:[]}),question:sanitizeQuestion(answer.question,canSeeAnswerKey)}))}))));
 });
 app.delete('/api/submissions/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});
@@ -849,9 +850,9 @@ app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(Permission
   const unanswered=sub.answers.filter(answer=>!answer.transcribedText?.trim());if(unanswered.length)return res.status(400).json({message:'Transcreva as respostas por questão antes de solicitar sugestões de correção.'});
   try{
     console.info(`[ai-suggestions] user=${req.user!.id} submission=${sub.id} answers=${sub.answers.length} at=${new Date().toISOString()}`);
-    const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:answer.question.points,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:maskStudentPii(answer.transcribedText||'',{studentName:sub.studentName,studentCode:sub.studentCode})}))});
+    const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:toMoney(answer.question.points)??0,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:maskStudentPii(answer.transcribedText||'',{studentName:sub.studentName,studentCode:sub.studentCode})}))});
     if(suggestions.length!==sub.answers.length||suggestions.some(s=>!sub.answers.some(answer=>answer.id===s.answerId)))return res.status(502).json({message:'A IA não retornou uma sugestão para cada resposta. Nenhuma sugestão foi salva.'});
-    for(const suggestion of suggestions){const answer=sub.answers.find(a=>a.id===suggestion.answerId)!;if(suggestion.suggestedScore>answer.question.points)return res.status(502).json({message:'O provedor retornou pontuação acima do limite. Nenhuma sugestão foi salva.'});if(suggestion.selectedOptionLabel&&!answer.question.options.some(option=>(option.label||'')===suggestion.selectedOptionLabel))return res.status(502).json({message:'O provedor retornou alternativa inexistente. Nenhuma sugestão foi salva.'});}
+    for(const suggestion of suggestions){const answer=sub.answers.find(a=>a.id===suggestion.answerId)!;if(suggestion.suggestedScore>(toMoney(answer.question.points)??0))return res.status(502).json({message:'O provedor retornou pontuação acima do limite. Nenhuma sugestão foi salva.'});if(suggestion.selectedOptionLabel&&!answer.question.options.some(option=>(option.label||'')===suggestion.selectedOptionLabel))return res.status(502).json({message:'O provedor retornou alternativa inexistente. Nenhuma sugestão foi salva.'});}
     await prisma.$transaction(suggestions.map(suggestion=>prisma.answer.update({where:{id:suggestion.answerId},data:{suggestedScore:suggestion.suggestedScore,feedback:suggestion.feedback,confidence:suggestion.confidence,selectedOptionLabel:suggestion.selectedOptionLabel,needsHumanReview:true}})));
     return res.json({suggestions,requiresHumanReview:true});
   }catch(error){console.error('Falha nas sugestões de correção:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível sugerir as notas.'});}
@@ -866,12 +867,13 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
   for(const answer of p.data.answers){
     const current=currentById.get(answer.id);
     if(!current)return res.status(400).json({message:'Uma resposta não pertence a esta prova.'});
-    if(answer.awardedScore!==undefined&&answer.awardedScore>current.question.points)return res.status(400).json({message:'A nota não pode superar os pontos da questão.'});
+    if(answer.awardedScore!==undefined&&answer.awardedScore>(toMoney(current.question.points)??0))return res.status(400).json({message:'A nota não pode superar os pontos da questão.'});
   }
   const scoreChanges=sub.status==='GRADED'
     ? p.data.answers.filter(answer=>{
         const current=currentById.get(answer.id)!;
-        return answer.awardedScore!==undefined&&current.awardedScore!==null&&Math.abs(answer.awardedScore-current.awardedScore)>1e-6;
+        const previous=toMoney(current.awardedScore);
+        return answer.awardedScore!==undefined&&previous!==null&&Math.abs(answer.awardedScore-previous)>1e-6;
       })
     : [];
   if(scoreChanges.length>0&&(!p.data.reason||p.data.reason.length<3)){
@@ -881,7 +883,7 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
     const current=currentById.get(answer.id)!;
     let objectiveFields:{selectedOptionLabel?:string|null;suggestedScore?:number|null;feedback?:string|null}={};
     if(current.question.type===QuestionType.OBJECTIVE&&(answer.selectedOptionLabel!==undefined||answer.transcribedText!==undefined)){
-      const evaluated=evaluateObjectiveAnswer(answer.transcribedText??current.transcribedText,current.question,answer.selectedOptionLabel);
+      const evaluated=evaluateObjectiveAnswer(answer.transcribedText??current.transcribedText,{...current.question,points:toMoney(current.question.points)??0},answer.selectedOptionLabel);
       objectiveFields={
         selectedOptionLabel:evaluated.selectedOptionLabel,
         ...(current.confidence===null?{suggestedScore:evaluated.suggestedScore,feedback:answer.feedback??evaluated.feedback}:{}),
@@ -906,7 +908,7 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
         const prev=currentById.get(change.id)!;
         return {
           answerId:change.id,
-          oldScore:prev.awardedScore!,
+          oldScore:toMoney(prev.awardedScore)!,
           newScore:change.awardedScore!,
           reason:p.data.reason!,
           changedById:req.user!.id,
@@ -915,8 +917,11 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
     });
   }
   if(p.data.transcriptionText!==undefined)await prisma.submission.update({where:{id:sub.id},data:{transcriptionText:p.data.transcriptionText}});
-  const answers=await prisma.answer.findMany({where:{submissionId:sub.id}});const complete=answers.every(a=>!a.needsHumanReview&&a.awardedScore!==null);const total=complete?answers.reduce((sum,a)=>sum+(a.awardedScore||0),0):null;
-  const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true,gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}}});res.json(updated);
+  const answers=await prisma.answer.findMany({where:{submissionId:sub.id}});
+  const complete=answers.every(a=>!a.needsHumanReview&&a.awardedScore!==null);
+  const total=complete?moneySum(answers.map(a=>a.awardedScore)):null;
+  const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true,gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}}});
+  res.json(serializeMoney(updated));
 });
 
 app.use((err:unknown,req:express.Request,res:express.Response,_next:express.NextFunction)=>{

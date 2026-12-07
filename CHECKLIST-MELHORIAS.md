@@ -60,7 +60,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **RN-08** `(P1 · M)` — Histórico de alterações de notas pós-fechamento (`GradeChange` com motivo obrigatório)
 - [ ] **RN-09** `(P2 · M)` — Suporte a anulação de questão (`Question.annulled`) e registro de aluno ausente (`ABSENT`)
 - [ ] **RN-10** `(P2 · M)` — Permitir de 2 a 5 alternativas configuráveis (A–E) em questões objetivas
-- [ ] **RN-11** `(P1 · P)` — Migrar campos `points`, `awardedScore`, `suggestedScore` e `totalScore` de `Float` para `Decimal(5,2)`
+- [x] **RN-11** `(P1 · P)` — Migrar campos `points`, `awardedScore`, `suggestedScore` e `totalScore` de `Float` para `Decimal(5,2)`
 - [x] **RN-12** `(P2 · M)` — Normalizar vínculo Curso ↔ Período ↔ Disciplina (validar consistência `period.courseId === courseId`)
 - [ ] **RN-13** `(P2 · M)` — Implementar exclusão lógica (`deletedAt` / soft delete) em materiais, avaliações e digitalizações
 - [ ] **RN-14** `(P1 · M)` — Vínculo formal Professor ↔ Disciplina no semestre (`TeachingAssignment`)

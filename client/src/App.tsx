@@ -63,7 +63,7 @@ function AppContent(){
  const [assessmentSubmitStatus,setAssessmentSubmitStatus]=useState<'DRAFT'|'PENDING_REVIEW'>('PENDING_REVIEW');
  const [previewContent,setPreviewContent]=useState<Content|null>(null);
  const [assessmentMode,setAssessmentMode]=useState<'manual'|'auto'|'import'>('manual'); const [questionCounts,setQuestionCounts]=useState({objective:5,essay:2}); const [assessmentImportFile,setAssessmentImportFile]=useState<File|null>(null); const [importingAssessment,setImportingAssessment]=useState(false);
- const [login,setLogin]=useState({email:'Teste',password:'TesteAdmin12'});
+ const [login,setLogin]=useState({email:'',password:''});
  const [contentForm,setContentForm]=useState({title:'',description:'',subjectId:''}); const [contentFile,setContentFile]=useState<File|null>(null);
   const [assessmentForm,setAssessmentForm]=useState<AssessmentForm>({title:'',classId:'',subjectId:'',semester:'2026/2',year:2026,questions:[blankAssessmentQuestion()]});
   const [userForm,setUserForm]=useState<{id:string;name:string;email:string;password:string;role:Role;matriculation:string;classId:string}>({id:'',name:'',email:'',password:'',role:'PROFESSOR',matriculation:'',classId:''});

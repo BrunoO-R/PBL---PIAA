@@ -166,53 +166,214 @@ tr:hover .tag { transform: scale(1.04); }
 .alert button { transition: transform .2s var(--ease-spring); }
 .alert button:hover { transform: rotate(90deg); }
 
-/* ── Modais ──
-   Centralização "segura": se o modal for mais alto que a tela, ele alinha ao topo
-   e o fundo rola, em vez de cortar a parte de cima. Sem backdrop-filter nem scale,
-   que causam falhas de renderização em alguns navegadores. */
-@keyframes piaa-modal-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-/* Offsets explícitos: navegadores antigos (ex.: Safari < 14.1) não entendem inset:0
-   e encolhiam o fundo do modal para o canto superior esquerdo. */
-.modal-backdrop, .student-result-modal-backdrop, .student-modal-backdrop, .sidebar-backdrop {
+/* ── Modais nativos na Top Layer (<dialog> + showModal()) ──
+   Renderizam fora da árvore de layout do <body>/<html>, imunes a transform,
+   filter, contain, overflow ou z-index de ancestrais e extensões do navegador. */
+.sidebar-backdrop {
   position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%;
 }
-.modal-backdrop, .student-result-modal-backdrop, .student-modal-backdrop {
-  display: flex !important; align-items: flex-start; justify-content: center;
-  overflow-y: auto; overscroll-behavior: contain;
-  animation: piaa-fade-in .2s ease backwards;
-}
-.modal-backdrop > *, .student-result-modal-backdrop > *, .student-modal-backdrop > * { margin: auto; }
-.modal, .student-result-modal {
-  max-height: calc(100vh - 40px);
-  max-height: calc(100dvh - 40px);
-  animation: piaa-modal-in .3s var(--ease-out) backwards;
-}
-.modal .alert, .student-result-modal .alert { animation: none; }
-.mode-switch button { transition: background-color .25s ease, color .2s ease, box-shadow .3s var(--ease-out); }
-.question-editor-card { animation: piaa-fade-up .35s var(--ease-out) backwards; }
-@media (max-width: 800px) {
-  .modal, .student-result-modal { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
+
+dialog.piaa-dialog {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  inset: 0;
+  margin: auto;
+  box-sizing: border-box;
+  width: calc(100% - 32px);
+  max-width: var(--dialog-max-width, 560px);
+  height: fit-content;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid #dfe8ef;
+  border-radius: 16px;
+  background: #fff;
+  color: #172b43;
+  box-shadow: 0 25px 80px rgba(16, 42, 67, .28);
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: .22s;
+  transition-timing-function: var(--ease-out);
+  transition-behavior: allow-discrete;
 }
 
-/* Modais de conferência (avaliação e material): cabeçalho e botões fixos,
-   uma única área rolável no meio. Antes havia rolagem dentro de rolagem e os
-   botões fixos cobriam o campo de observações em telas baixas. */
-.modal.assessment-preview { display: flex; flex-direction: column; overflow: hidden; }
-.modal.assessment-preview > * { flex: none; }
-.modal.assessment-preview > .preview-questions,
-.modal.assessment-preview > .material-text-view {
-  flex: 1 1 auto; min-height: 140px; max-height: none; overflow-y: auto; overscroll-behavior: contain;
+dialog.piaa-dialog:modal {
+  overscroll-behavior: contain;
 }
-.modal.assessment-preview > .form-stack { margin-top: 12px !important; }
-.modal.assessment-preview > .form-stack textarea { min-height: 64px; height: 72px; resize: vertical; }
-.modal.assessment-preview > .modal-actions {
-  position: static; bottom: auto; margin-top: 12px; padding-top: 12px; flex-wrap: wrap;
+
+dialog.piaa-dialog::backdrop {
+  background-color: rgba(16, 42, 67, 0);
+  overflow: hidden;
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: .22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
 }
-@media (max-height: 520px) {
-  /* Telas muito baixas: o modal inteiro rola para nada ficar inalcançável */
-  .modal.assessment-preview { overflow-y: auto; }
-  .modal.assessment-preview > .preview-questions,
-  .modal.assessment-preview > .material-text-view { flex: none; max-height: none; overflow: visible; }
+
+dialog.piaa-dialog[open] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  opacity: 1;
+}
+
+dialog.piaa-dialog[open]::backdrop {
+  background-color: rgba(16, 42, 67, .55);
+}
+
+@starting-style {
+  dialog.piaa-dialog[open] {
+    opacity: 0;
+  }
+  dialog.piaa-dialog[open]::backdrop {
+    background-color: rgba(16, 42, 67, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.piaa-dialog {
+    transform: translateY(10px) scale(.985);
+  }
+  dialog.piaa-dialog[open] {
+    transform: translateY(0) scale(1);
+  }
+  @starting-style {
+    dialog.piaa-dialog[open] {
+      transform: translateY(10px) scale(.985);
+    }
+  }
+}
+
+/* Estrutura interna em 3 zonas: cabeçalho fixo, corpo único rolável e rodapé fixo */
+dialog.piaa-dialog > .modal-head {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid #edf1f5;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+dialog.piaa-dialog > .modal-head.student-exams-heading {
+  position: static;
+  top: auto;
+  z-index: auto;
+}
+
+dialog.piaa-dialog > .modal-form {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  max-width: none;
+  overflow: hidden;
+}
+
+dialog.piaa-dialog .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 24px;
+}
+
+dialog.piaa-dialog .modal-body.student-exams-panel {
+  width: 100%;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+dialog.piaa-dialog .modal-body.student-result-body {
+  display: grid;
+  gap: 16px;
+}
+
+dialog.piaa-dialog .preview-questions,
+dialog.piaa-dialog .material-text-view,
+dialog.piaa-dialog .student-question-results {
+  max-height: none;
+  overflow: visible;
+}
+
+dialog.piaa-dialog .preview-questions {
+  padding: 0;
+}
+
+dialog.piaa-dialog .material-text-view {
+  margin: 0;
+}
+
+dialog.piaa-dialog .preview-description {
+  margin: 0 0 14px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+dialog.piaa-dialog .review-notes-box {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid #edf1f5;
+}
+
+dialog.piaa-dialog .review-notes-box textarea {
+  min-height: 76px;
+  resize: vertical;
+}
+
+dialog.piaa-dialog .modal-actions {
+  flex: 0 0 auto;
+  position: static;
+  bottom: auto;
+  margin: 0;
+  padding: 14px 24px 18px;
+  border-top: 1px solid #edf1f5;
+  background: #fff;
+  flex-wrap: wrap;
+}
+
+dialog.piaa-dialog .alert {
+  animation: none;
+}
+
+.mode-switch button { transition: background-color .25s ease, color .2s ease, box-shadow .3s var(--ease-out); }
+.question-editor-card { animation: piaa-fade-up .35s var(--ease-out) backwards; }
+
+@media (max-width: 800px) {
+  dialog.piaa-dialog {
+    width: calc(100% - 20px);
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+    border-radius: 14px;
+  }
+  dialog.piaa-dialog > .modal-head {
+    padding: 16px 18px 13px;
+  }
+  dialog.piaa-dialog .modal-body {
+    padding: 14px 18px;
+  }
+  dialog.piaa-dialog .modal-actions {
+    padding: 12px 18px 14px;
+  }
+}
+
+@media (max-height: 440px) {
+  /* Janelas extremamente baixas: o dialog inteiro rola para nunca espremer a área central */
+  dialog.piaa-dialog[open] {
+    overflow-y: auto;
+  }
+  dialog.piaa-dialog > .modal-form,
+  dialog.piaa-dialog .modal-body {
+    flex: none;
+    overflow: visible;
+  }
 }
 
 /* ── Menu de perfil ── */
@@ -254,11 +415,15 @@ tr:hover .tag { transform: scale(1.04); }
 .student-main > :nth-child(3) { animation-delay: .16s; }
 .student-main > :nth-child(n+4) { animation-delay: .24s; }
 
-/* ── Acessibilidade: sem movimento para quem prefere ── */
+/* ── Acessibilidade: movimento reduzido para quem prefere ── */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
     animation-duration: .01ms !important; animation-delay: 0s !important;
     animation-iteration-count: 1 !important; transition-duration: .01ms !important;
+  }
+  dialog.piaa-dialog,
+  dialog.piaa-dialog::backdrop {
+    transition-duration: .1s !important;
   }
 }

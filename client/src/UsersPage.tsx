@@ -43,16 +43,16 @@ export default function UsersPage({ accounts, currentUserId, onCreate, onEdit, o
         <div className="empty users-empty"><UserRound size={28} /><b>Nenhum usuário cadastrado</b><p>Crie um usuário para começar.</p></div>
       ) : (
         <div className="table-wrap">
-          <table className="users-table">
+          <table className="users-table responsive-table">
             <thead><tr><th>USUÁRIO</th><th>PERFIL</th><th>ACESSO</th><th>CADASTRO</th><th>AÇÕES</th></tr></thead>
             <tbody>
               {accounts.map(account => (
                 <tr key={account.id}>
-                  <td><div className="account-cell"><span className="account-avatar"><UserRound size={16} /></span><span><b>{account.name}</b><small>{account.email}</small></span></div></td>
-                  <td><span className="tag blue">{labels[account.role]}</span></td>
-                  <td><span className={`tag ${account.active ? 'green' : 'amber'}`}>{account.active ? 'Ativo' : 'Desativado'}</span></td>
-                  <td>{new Date(account.createdAt).toLocaleDateString('pt-BR')}</td>
-                  <td><div className="user-actions">
+                  <td className="cell-title"><div className="account-cell"><span className="account-avatar"><UserRound size={16} /></span><span><b>{account.name}</b><small>{account.email}</small></span></div></td>
+                  <td data-label="Perfil"><span className="tag blue">{labels[account.role]}</span></td>
+                  <td data-label="Acesso"><span className={`tag ${account.active ? 'green' : 'amber'}`}>{account.active ? 'Ativo' : 'Desativado'}</span></td>
+                  <td data-label="Cadastro">{new Date(account.createdAt).toLocaleDateString('pt-BR')}</td>
+                  <td className="cell-actions"><div className="user-actions">
                     <button className="mini-action" onClick={() => onEdit(account)} title="Editar usuário"><Pencil size={14} /> Editar</button>
                     <button className="mini-action" disabled={account.id === currentUserId} onClick={() => onToggle(account)} title={account.id === currentUserId ? 'Você não pode desativar seu próprio acesso' : undefined}>
                       {account.active ? <><UserX size={14} /> Desativar</> : <><UserCheck size={14} /> Reativar</>}

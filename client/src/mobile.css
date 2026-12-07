@@ -1,0 +1,97 @@
+/* Ajustes de responsividade (mobile). Carregado por último para prevalecer sobre os demais estilos. */
+
+/* Evita estouro horizontal acidental em qualquer tela */
+html, body { max-width: 100%; overflow-x: clip; }
+img, svg, video, canvas { max-width: 100%; }
+
+/* ---------- Tablets e celulares (até 700px) ---------- */
+@media (max-width: 700px) {
+  /* Campos com 16px impedem o zoom automático do iOS ao focar */
+  input:not([type=checkbox]):not([type=radio]):not([type=file]), select, textarea { font-size: 16px !important; }
+
+  /* Breadcrumb: mostra só a página atual */
+  .crumb .crumb-root { display: none; }
+  .crumb b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+  .topbar { gap: 10px; }
+
+  /* Tabelas viram cartões */
+  .table-wrap:has(.responsive-table) { overflow: visible; }
+  .responsive-table { min-width: 0 !important; width: 100%; }
+  .responsive-table thead { display: none; }
+  .responsive-table, .responsive-table tbody, .responsive-table tr, .responsive-table td { display: block; width: 100%; }
+  .responsive-table tbody { display: grid; gap: 10px; }
+  .responsive-table tr { border: 1px solid #e6edf4; border-radius: 12px; padding: 12px 14px; background: #fff; box-shadow: 0 1px 2px #0d243c0a; }
+  .app-shell .responsive-table td { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 6px 0; border: 0; text-align: right; font-size: 13px; }
+  .responsive-table td[data-label]::before { content: attr(data-label); flex: none; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: #8b9aab; text-align: left; }
+  .app-shell .responsive-table td.cell-title { display: block; text-align: left; padding: 0 0 10px; margin-bottom: 4px; border-bottom: 1px solid #eff3f7; }
+  .app-shell .responsive-table td.cell-title b { font-size: 14px; line-height: 1.35; }
+  .app-shell .responsive-table td.cell-actions { display: block; padding: 10px 0 0; margin-top: 4px; border-top: 1px solid #eff3f7; }
+  .responsive-table .cell-actions .assessment-actions,
+  .responsive-table .cell-actions .user-actions { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 8px; width: 100%; margin: 0; }
+  .responsive-table .cell-actions .mini-action { min-height: 36px; }
+  .responsive-table tbody tr:hover { background: #fff; }
+
+  /* Biblioteca de materiais */
+  .content-row { display: grid; grid-template-columns: 39px minmax(0, 1fr) auto; grid-template-areas: "icon info tag" "actions actions actions"; align-items: start; gap: 10px 12px; padding: 14px 2px; }
+  .content-row .file-icon { grid-area: icon; }
+  .content-row .content-info { grid-area: info; min-width: 0; }
+  .content-row .content-info b { line-height: 1.35; }
+  .content-row > .tag { grid-area: tag; align-self: start; }
+  .content-row .assessment-actions { grid-area: actions; width: 100%; margin: 0; justify-content: flex-start; }
+  .content-row .mini-action { min-height: 36px; }
+
+  /* Provas digitalizadas: lista rola com a página */
+  .digitalized-students-panel { max-height: none !important; overflow: visible; }
+  .digitalized-student-list { overflow: visible; }
+  .digitalized-student-row { flex-wrap: wrap; row-gap: 4px; position: relative; padding-right: 34px; }
+  .digitalized-student-info { flex: 1 1 calc(100% - 60px); }
+  .digitalized-student-info b { white-space: normal; }
+  .digitalized-student-count { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; padding-left: 50px; text-align: left; }
+  .digitalized-student-row > svg:last-child { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); }
+
+  /* Modal de provas do aluno: botão fechar no canto */
+  .student-exams-heading { position: sticky; padding-right: 58px !important; }
+  .student-exams-actions { position: static; }
+  .student-exams-heading .student-modal-close { position: absolute; top: 12px; right: 12px; }
+  .student-exams-actions:not(:has(.primary)) { display: contents; }
+
+  /* Correção de respostas: tudo cabe na largura do modal */
+  .review-answer-grid, .student-exams-panel .review-answer-grid { grid-template-columns: minmax(0, 1fr) !important; }
+  .review-answer-grid > *, .review-response-box > *, .submission-expanded, .submission-card, .review-answers { min-width: 0; max-width: 100%; }
+  .review-response-box select, .review-response-box textarea, .manual-option-select select { width: 100%; max-width: 100%; min-width: 0; }
+  .manual-option-select { flex-wrap: wrap; min-width: 0; }
+  .student-marked-answer, .student-marked-content, .status-badge-row { min-width: 0; max-width: 100%; }
+
+  /* Alunos e turmas: abas e botão quebram linha */
+  .students-toolbar { flex-wrap: wrap; }
+  .students-toolbar > .students-tabs { flex: 1 1 100%; max-width: none; }
+  .students-toolbar > .primary { flex: 1 1 100%; justify-content: center; }
+
+  /* Cabeçalhos de painel */
+  .panel-head { flex-wrap: wrap; gap: 10px; }
+  .panel-head > div:first-child { min-width: min(200px, 100%); flex: 1 1 auto; }
+
+  /* Modais ocupam a largura útil e rolam por dentro */
+  .modal-actions { gap: 8px; }
+
+  /* Portal do aluno */
+  .student-topbar { padding: 0 16px; gap: 10px; }
+  .student-account > span { max-width: 38vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+/* ---------- Celulares pequenos (até 480px) ---------- */
+@media (max-width: 480px) {
+  .student-account > span { display: none; }
+  .app-shell .content-area { padding-left: 12px; padding-right: 12px; }
+  .panel { padding: 14px; }
+  .stats-grid { gap: 8px; }
+  .responsive-table tr { padding: 11px 12px; }
+  .content-row { grid-template-columns: 36px minmax(0, 1fr); grid-template-areas: "icon info" "icon tag" "actions actions"; }
+  .content-row > .tag { justify-self: start; }
+}
+
+/* ---------- Telas muito estreitas (até 360px) ---------- */
+@media (max-width: 340px) {
+  .stats-grid { grid-template-columns: 1fr !important; }
+  .responsive-table .cell-actions .mini-action { flex: 1 1 auto; justify-content: center; }
+}

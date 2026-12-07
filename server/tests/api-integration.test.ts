@@ -243,4 +243,81 @@ describe('API integration & RBAC', () => {
       });
     }
   });
+
+  it('bloqueia digitalizacao duplicada sem flag de substituicao (RN-06) e valida curso-periodo na disciplina (RN-12)', async () => {
+    const apoio = await loginAs('TesteApoio', 'TesteApoio123');
+    const admin = await loginAs('Teste', 'Teste123');
+
+    const courses = (await (
+      await fetch(`${baseUrl}/courses`, { headers: { Authorization: `Bearer ${admin.token}` } })
+    ).json()) as Array<{ id: string; periods: Array<{ id: string }> }>;
+    const tempCourse = (await (
+      await fetch(`${baseUrl}/courses`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: `Curso Teste RN12 ${Date.now()}` }),
+      })
+    ).json()) as { id: string };
+
+    try {
+      const mismatchedSubject = await fetch(`${baseUrl}/subjects`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Disciplina Inconsistente',
+          courseId: tempCourse.id,
+          periodId: courses[0].periods[0].id,
+        }),
+      });
+      assert.equal(mismatchedSubject.status, 400);
+    } finally {
+      await prisma.course.delete({ where: { id: tempCourse.id } });
+    }
+
+    const assessments = (await (
+      await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
+    ).json()) as Array<{ id: string; status: string }>;
+    const sent = assessments.find(a => a.status === 'SENT_TO_SUPPORT')!;
+
+    const minimalPdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
+    );
+    const makeFd = (replaceExisting = false) => {
+      const fd = new FormData();
+      fd.append('file', new Blob([minimalPdf], { type: 'application/pdf' }), 'scan.pdf');
+      fd.append('studentCode', 'DUP-TEST-001');
+      if (replaceExisting) fd.append('replaceExisting', 'true');
+      return fd;
+    };
+
+    const first = await fetch(`${baseUrl}/assessments/${sent.id}/submissions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apoio.token}` },
+      body: makeFd(false),
+    });
+    assert.equal(first.status, 201);
+    let currentId = ((await first.json()) as { id: string }).id;
+
+    try {
+      const duplicate = await fetch(`${baseUrl}/assessments/${sent.id}/submissions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apoio.token}` },
+        body: makeFd(false),
+      });
+      assert.equal(duplicate.status, 409);
+
+      const replaced = await fetch(`${baseUrl}/assessments/${sent.id}/submissions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apoio.token}` },
+        body: makeFd(true),
+      });
+      assert.equal(replaced.status, 201);
+      currentId = ((await replaced.json()) as { id: string }).id;
+    } finally {
+      await fetch(`${baseUrl}/submissions/${currentId}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      });
+    }
+  });
 });

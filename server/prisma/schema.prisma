@@ -187,6 +187,8 @@ model Submission {
   createdAt    DateTime         @default(now())
   assessment   Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
   answers      Answer[]
+
+  @@unique([assessmentId, studentCode])
 }
 
 model Answer {

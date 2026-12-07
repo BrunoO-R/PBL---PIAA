@@ -268,8 +268,17 @@ app.post('/api/courses', auth, requirePermission(PermissionKey.MANAGE_COURSES), 
 });
 app.get('/api/subjects', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.subject.findMany({include:{course:true,period:true},orderBy:{name:'asc'}})));
 app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const p=z.object({name:z.string().min(2),courseId:z.string(),periodId:z.string()}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Dados da disciplina inválidos.'});
-  res.status(201).json(await prisma.subject.create({data:p.data}));
+  const p=z.object({name:z.string().trim().min(2),courseId:z.string(),periodId:z.string()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Dados da disciplina inválidos.'});
+  const period=await prisma.period.findUnique({where:{id:p.data.periodId},select:{id:true,courseId:true}});
+  if(!period)return res.status(404).json({message:'Período não encontrado.'});
+  if(period.courseId!==p.data.courseId)return res.status(400).json({message:'O período informado não pertence ao curso selecionado.'});
+  try {
+    res.status(201).json(await prisma.subject.create({data:p.data,include:{course:true,period:true}}));
+  } catch (error) {
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome neste curso e período.'});
+    throw error;
+  }
 });
 app.get('/api/contents', auth, requirePermission(PermissionKey.VIEW_MATERIALS), async (req:AuthRequest,res) => {
   const items=await prisma.content.findMany({where:req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{},include:{subject:{include:{course:true,period:true}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
@@ -457,44 +466,76 @@ app.get('/api/assessments/:id/download',auth,requirePermission(PermissionKey.DOW
 });
 app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionKey.UPLOAD_SCANS), scanUpload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
   if(!req.file)return res.status(400).json({message:'Envie o arquivo digitalizado (PDF).'});
-  const p=z.object({studentCode:z.string().min(1),studentName:z.string().optional()}).safeParse(req.body);
+  const p=z.object({
+    studentCode:z.string().trim().min(1),
+    studentName:z.string().trim().optional(),
+    replaceExisting:z.union([z.boolean(),z.enum(['true','false'])]).optional().transform(v=>v===true||v==='true'),
+  }).safeParse(req.body);
   if(!p.success){await unlinkQuietly(req.file.path);return res.status(400).json({message:'Identificação do aluno obrigatória.'});}
   const exam=await prisma.assessment.findUnique({where:{id:req.params.id},include:{questions:{include:{options:true},orderBy:{position:'asc'}}}});
   if(!exam){await unlinkQuietly(req.file.path);return res.status(404).json({message:'Avaliação não encontrada.'});}
   if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(exam.status)){await unlinkQuietly(req.file.path);return res.status(403).json({message:'A prova precisa estar encaminhada ao apoio.'});}
+  const existingSubmission=await prisma.submission.findUnique({where:{assessmentId_studentCode:{assessmentId:req.params.id,studentCode:p.data.studentCode}}});
+  if(existingSubmission&&!p.data.replaceExisting){
+    await unlinkQuietly(req.file.path);
+    return res.status(409).json({message:'Já existe uma prova deste aluno nesta avaliação. Marque "Substituir digitalização existente" ou remova a anterior.'});
+  }
+  if(existingSubmission&&p.data.replaceExisting){
+    if(req.user!.impersonatedBy){await unlinkQuietly(req.file.path);return res.status(403).json({message:'Substituição de digitalização bloqueada durante visualização temporária.'});}
+    if(existingSubmission.status==='GRADED'&&req.user!.role!==Role.ADMIN){
+      await unlinkQuietly(req.file.path);
+      return res.status(409).json({message:'Esta digitalização já foi corrigida e fechada; apenas um administrador pode substituí-la.'});
+    }
+  }
   let transcriptionText:string|null=null;let status:'OCR_REVIEW'|'NEEDS_REVIEW'='NEEDS_REVIEW';let engine='local-ocr-tesseract-por';
   const settings=await prisma.systemSetting.findUnique({where:{id:'main'},select:{localOcrEnabled:true}});
   try{transcriptionText=await extractDocumentText(req.file.path,settings?.localOcrEnabled??config.localOcrEnabled);if(transcriptionText)status='OCR_REVIEW';}catch(error){console.error('Falha no OCR local:',error);engine='local-ocr-failed';}
   const segmentedAnswers=transcriptionText?segmentAnswersByQuestion(transcriptionText,exam.questions):{};
-  const submission=await prisma.submission.create({
-    data:{
-      ...p.data,
-      filePath:req.file.filename,
-      fileName:req.file.originalname,
-      mimeType:req.file.mimetype,
-      assessmentId:req.params.id,
-      transcriptionText,
-      status,
-      processingEngine:engine,
-      processedAt:new Date(),
-      answers:{
-        create:exam.questions.map(question=>{
-          const answerText=segmentedAnswers[question.id]||undefined;
-          const autoObjective=question.type===QuestionType.OBJECTIVE?evaluateObjectiveAnswer(answerText,question):null;
-          return {
-            questionId:question.id,
-            transcribedText:answerText,
-            selectedOptionLabel:autoObjective?.selectedOptionLabel||undefined,
-            suggestedScore:autoObjective?.suggestedScore??undefined,
-            feedback:autoObjective?.feedback||undefined,
-            needsHumanReview:true,
-          };
-        }),
-      },
-    },
-    include:{answers:true},
-  });
-  res.status(201).json(submission);
+  try {
+    const submission=await prisma.$transaction(async tx=>{
+      if(existingSubmission)await tx.submission.delete({where:{id:existingSubmission.id}});
+      return tx.submission.create({
+        data:{
+          studentCode:p.data.studentCode,
+          studentName:p.data.studentName||undefined,
+          filePath:req.file!.filename,
+          fileName:req.file!.originalname,
+          mimeType:req.file!.mimetype,
+          assessmentId:req.params.id,
+          transcriptionText,
+          status,
+          processingEngine:engine,
+          processedAt:new Date(),
+          answers:{
+            create:exam.questions.map(question=>{
+              const answerText=segmentedAnswers[question.id]||undefined;
+              const autoObjective=question.type===QuestionType.OBJECTIVE?evaluateObjectiveAnswer(answerText,question):null;
+              return {
+                questionId:question.id,
+                transcribedText:answerText,
+                selectedOptionLabel:autoObjective?.selectedOptionLabel||undefined,
+                suggestedScore:autoObjective?.suggestedScore??undefined,
+                feedback:autoObjective?.feedback||undefined,
+                needsHumanReview:true,
+              };
+            }),
+          },
+        },
+        include:{answers:true},
+      });
+    });
+    if(existingSubmission){
+      const oldSafeFile=resolveUploadPath(existingSubmission.filePath);
+      if(oldSafeFile)await unlinkQuietly(oldSafeFile);
+    }
+    res.status(201).json(submission);
+  } catch (error) {
+    await unlinkQuietly(req.file.path);
+    if((error as {code?:string}).code==='P2002'){
+      return res.status(409).json({message:'Já existe uma prova deste aluno nesta avaliação.'});
+    }
+    throw error;
+  }
 });
 app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIONS), async (req:AuthRequest,res) => {
   const [items,canSeeAnswerKey]=await Promise.all([

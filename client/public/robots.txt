@@ -1,0 +1,9 @@
+# PIAA — Plataforma Integrada de Avaliação Acadêmica
+# Apenas a página pública (login) pode ser indexada. A API e os dados acadêmicos são privados.
+User-agent: *
+Allow: /$
+Allow: /og-image.jpg
+Allow: /favicon.svg
+Disallow: /api/
+
+Sitemap: https://monitoramento.cirqueira.com/sitemap.xml

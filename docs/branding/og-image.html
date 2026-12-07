@@ -1,0 +1,71 @@
+<!doctype html><html><head><meta charset="utf-8">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@600;700;800&display=swap">
+<style>
+*{box-sizing:border-box;margin:0}
+body{width:1200px;height:630px;overflow:hidden;font-family:'DM Sans',sans-serif;background:#052d08;color:#fff;position:relative}
+.bg{position:absolute;inset:0;background:
+ radial-gradient(circle at 85% 15%,rgba(156,203,160,.22),transparent 45%),
+ radial-gradient(circle at 10% 100%,rgba(57,115,68,.45),transparent 50%),
+ linear-gradient(135deg,#0b3a10 0%,#052d08 60%,#031f05 100%)}
+.grid{position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.035) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.035) 1px,transparent 1px);background-size:40px 40px;mask-image:linear-gradient(90deg,#000 0%,transparent 70%)}
+.left{position:absolute;left:72px;top:58px;width:560px}
+.brand{display:flex;align-items:center;gap:16px}
+.mark{width:68px;height:68px;border-radius:18px;background:#e8f1e7;display:grid;place-items:center}
+.brand b{font:800 34px Manrope;letter-spacing:.5px;display:block}
+.brand small{color:#a9c0a8;font-size:16px}
+.eyebrow{margin-top:48px;font-size:15px;font-weight:700;letter-spacing:2.5px;color:#9ccba0}
+h1{font:800 48px/1.08 Manrope;letter-spacing:-1.4px;margin-top:14px}
+h1 span{color:#9ccba0}
+p{margin-top:20px;font-size:21px;line-height:1.5;color:#c9dac8}
+.chips{display:flex;gap:10px;margin-top:30px;flex-wrap:wrap}
+.chip{padding:9px 15px;border-radius:30px;border:1px solid #315c37;background:rgba(18,59,24,.75);color:#d1dfd0;font-size:15px;font-weight:600;display:flex;align-items:center;gap:8px}
+.chip i{width:7px;height:7px;border-radius:50%;background:#7fd08c}
+/* mock do painel */
+.mock{position:absolute;right:28px;top:88px;width:500px;height:470px;border-radius:22px;background:#f4f7fb;box-shadow:0 40px 90px rgba(0,0,0,.45);transform:rotate(-3deg);overflow:hidden;color:#172b43}
+.mtop{height:46px;background:#fff;border-bottom:1px solid #e7edf4;display:flex;align-items:center;padding:0 20px;gap:7px}
+.mtop i{width:10px;height:10px;border-radius:50%;background:#dfe7df}
+.mtop span{margin-left:12px;font-size:12px;color:#8b9aab}
+.mbody{padding:20px}
+.mh{font:800 20px Manrope;letter-spacing:-.4px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:14px}
+.stat{background:#fff;border:1px solid #e7edf3;border-radius:12px;padding:12px}
+.stat small{font-size:10px;color:#8392a4;display:block}
+.stat b{font:800 24px Manrope;color:#14531e}
+.panel{margin-top:12px;background:#fff;border:1px solid #e7edf3;border-radius:12px;padding:14px}
+.panel h4{font:700 13px Manrope;margin-bottom:8px}
+.row{display:flex;align-items:center;justify-content:space-between;padding:9px 0;border-top:1px solid #edf1f5;font-size:12px}
+.row b{font-weight:600}
+.tag{font-size:10px;font-weight:700;padding:4px 9px;border-radius:20px}
+.ok{background:#e4f3e7;color:#2d7a3e}.wait{background:#fff3dc;color:#9a6a12}.blue{background:#e6eff9;color:#2c5e8f}
+.score{display:flex;align-items:center;gap:10px;margin-top:4px}
+.bar{flex:1;height:8px;border-radius:8px;background:#edf1f5;overflow:hidden}
+.bar span{display:block;height:100%;border-radius:8px;background:linear-gradient(90deg,#397344,#9ccba0)}
+.footer{position:absolute;left:72px;bottom:30px;font-size:15px;color:#8fae8e;letter-spacing:.3px}
+</style></head><body>
+<div class="bg"></div><div class="grid"></div>
+<div class="left">
+  <div class="brand"><div class="mark"><svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="#174a20" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/></svg></div>
+  <div><b>PIAA</b><small>UNIVC · Vale do Cricaré</small></div></div>
+  <div class="eyebrow">PLATAFORMA INTEGRADA DE AVALIAÇÃO ACADÊMICA</div>
+  <h1>Avaliações do planejamento <span>à nota final</span>.</h1>
+  <p>Materiais, provas, digitalização com OCR e correção validada pelo professor, em um só lugar.</p>
+  <div class="chips"><span class="chip"><i></i>OCR local</span><span class="chip"><i></i>Revisão docente</span><span class="chip"><i></i>Portal do aluno</span></div>
+</div>
+<div class="mock">
+  <div class="mtop"><i></i><i></i><i></i><span>Portal institucional / Visão geral</span></div>
+  <div class="mbody">
+    <div class="mh">Visão geral</div>
+    <div class="stats"><div class="stat"><small>Disciplinas</small><b>24</b></div><div class="stat"><small>Avaliações</small><b>12</b></div><div class="stat"><small>Provas corrigidas</small><b>51</b></div></div>
+    <div class="panel"><h4>Últimas avaliações</h4>
+      <div class="row"><b>Banco de Dados</b><span class="tag ok">Concluída</span></div>
+      <div class="row"><b>Anatomia Humana</b><span class="tag blue">Enviada ao apoio</span></div>
+      <div class="row"><b>Gestão de Pessoas</b><span class="tag wait">Aguardando revisão</span></div>
+    </div>
+    <div class="panel"><h4>Desempenho da turma</h4>
+      <div class="score"><small style="font-size:11px;width:70px;color:#61758a">ADS 3º</small><div class="bar"><span style="width:78%"></span></div><b style="font-size:12px">7,8</b></div>
+      <div class="score"><small style="font-size:11px;width:70px;color:#61758a">ENF 1º</small><div class="bar"><span style="width:69%"></span></div><b style="font-size:12px">6,9</b></div>
+    </div>
+  </div>
+</div>
+<div class="footer">monitoramento.cirqueira.com</div>
+</body></html>

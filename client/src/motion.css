@@ -171,12 +171,17 @@ tr:hover .tag { transform: scale(1.04); }
    e o fundo rola, em vez de cortar a parte de cima. Sem backdrop-filter nem scale,
    que causam falhas de renderização em alguns navegadores. */
 @keyframes piaa-modal-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
-.modal-backdrop, .student-result-modal-backdrop {
+/* Offsets explícitos: navegadores antigos (ex.: Safari < 14.1) não entendem inset:0
+   e encolhiam o fundo do modal para o canto superior esquerdo. */
+.modal-backdrop, .student-result-modal-backdrop, .student-modal-backdrop, .sidebar-backdrop {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%;
+}
+.modal-backdrop, .student-result-modal-backdrop, .student-modal-backdrop {
   display: flex !important; align-items: flex-start; justify-content: center;
   overflow-y: auto; overscroll-behavior: contain;
   animation: piaa-fade-in .2s ease backwards;
 }
-.modal-backdrop > .modal, .student-result-modal-backdrop > .student-result-modal { margin: auto; }
+.modal-backdrop > *, .student-result-modal-backdrop > *, .student-modal-backdrop > * { margin: auto; }
 .modal, .student-result-modal {
   max-height: calc(100vh - 40px);
   max-height: calc(100dvh - 40px);

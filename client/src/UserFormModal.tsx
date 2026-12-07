@@ -1,3 +1,4 @@
+import Portal from './Portal';
 import { X } from 'lucide-react';
 
 type UserForm = { id: string; name: string; email: string; password: string; role: string; matriculation:string; classId:string };
@@ -24,7 +25,7 @@ const roles = [
 export default function UserFormModal({ form, classes, loading, error, onChange, onSubmit, onClose }: UserFormModalProps) {
   const editing = Boolean(form.id);
   return (
-    <div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <Portal><div className="modal-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose(); }}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="user-modal-title">
         <div className="modal-head">
           <div><div className="eyebrow">USUÁRIOS E ACESSOS</div><h2 id="user-modal-title">{editing ? 'Editar usuário' : 'Novo usuário'}</h2></div>
@@ -40,6 +41,6 @@ export default function UserFormModal({ form, classes, loading, error, onChange,
           <div className="modal-actions"><button type="button" className="secondary" onClick={onClose}>Cancelar</button><button className="primary" disabled={loading}>{loading ? 'Salvando…' : editing ? 'Salvar alterações' : 'Criar usuário'}</button></div>
         </form>
       </div>
-    </div>
+    </div></Portal>
   );
 }

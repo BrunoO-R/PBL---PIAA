@@ -118,7 +118,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **UX-01** `(P1 · P)` — Status de correção acessíveis sem depender apenas de cor (ícones `Check`, `X`, `HelpCircle` + rótulos claros)
 - [ ] **UX-02** `(P1 · M)` — Dashboard personalizado por perfil com fila de ações pendentes
 - [ ] **UX-03** `(P1 · G)` — Correção por turma (visão em grade aluno × questão, correção sequencial por questão, atalhos e auto-save)
-- [ ] **UX-04** `(P1 · M)` — Gestão visual completa de Cursos, Períodos e Disciplinas + importação via CSV
+- [x] **UX-04** `(P1 · M)` — Gestão visual completa de Cursos, Períodos e Disciplinas + importação via CSV
 - [ ] **UX-05** `(P2 · M)` — Portal do aluno com visualização de notas publicadas (`publishedAt`) e feedback por questão
 - [ ] **UX-06** `(P1 · M)` — Padronizar componentes `<Loading />` (skeleton), `<ErrorState />`, `<EmptyState />` e notificações toast
 - [ ] **UX-07** `(P2 · M)` — Auditoria de acessibilidade (`jsx-a11y`, Lighthouse, foco preso em modais, tecla `Esc` e contraste ≥ 4.5:1)

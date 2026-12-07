@@ -261,14 +261,71 @@ app.get('/api/dashboard', auth, requirePermission(PermissionKey.VIEW_DASHBOARD),
   ]);
   res.json({ courses, subjects, contents, assessments, pending });
 });
-app.get('/api/courses', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.course.findMany({include:{periods:true,subjects:true},orderBy:{name:'asc'}})));
+app.get('/api/courses', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.course.findMany({
+  include:{
+    periods:{orderBy:{label:'asc'}},
+    subjects:{orderBy:{name:'asc'},include:{_count:{select:{contents:true,assessments:true}}}},
+  },
+  orderBy:{name:'asc'},
+})));
 app.post('/api/courses', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const p=z.object({name:z.string().min(2)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Nome inválido.'});
+  const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Nome inválido.'});
   try { res.status(201).json(await prisma.course.create({data:p.data})); } catch { res.status(409).json({message:'Já existe um curso com esse nome.'}); }
+});
+app.patch('/api/courses/:id', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body); if(!p.success)return res.status(400).json({message:'Nome inválido.'});
+  try {
+    res.json(await prisma.course.update({where:{id:req.params.id},data:{name:p.data.name}}));
+  } catch (error) {
+    if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Curso não encontrado.'});
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe um curso com esse nome.'});
+    throw error;
+  }
+});
+app.delete('/api/courses/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const course=await prisma.course.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}}}});
+  if(!course)return res.status(404).json({message:'Curso não encontrado.'});
+  if(course.subjects.some(s=>s._count.contents>0||s._count.assessments>0)){
+    return res.status(409).json({message:'Este curso possui materiais ou avaliações vinculados e não pode ser excluído.'});
+  }
+  await prisma.course.delete({where:{id:course.id}});
+  res.json({deleted:true,message:'Curso removido.'});
+});
+app.post('/api/periods', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({label:z.string().trim().min(1).max(60),courseId:z.string()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe o rótulo do período e o curso.'});
+  const course=await prisma.course.findUnique({where:{id:p.data.courseId},select:{id:true}});
+  if(!course)return res.status(404).json({message:'Curso não encontrado.'});
+  try {
+    res.status(201).json(await prisma.period.create({data:p.data}));
+  } catch (error) {
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Este período já existe no curso informado.'});
+    throw error;
+  }
+});
+app.patch('/api/periods/:id', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({label:z.string().trim().min(1).max(60)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Rótulo do período inválido.'});
+  try {
+    res.json(await prisma.period.update({where:{id:req.params.id},data:{label:p.data.label}}));
+  } catch (error) {
+    if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Período não encontrado.'});
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe outro período com esse rótulo neste curso.'});
+    throw error;
+  }
+});
+app.delete('/api/periods/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const period=await prisma.period.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}}}});
+  if(!period)return res.status(404).json({message:'Período não encontrado.'});
+  if(period.subjects.some(s=>s._count.contents>0||s._count.assessments>0)){
+    return res.status(409).json({message:'Este período possui disciplinas com materiais ou avaliações vinculados.'});
+  }
+  await prisma.period.delete({where:{id:period.id}});
+  res.json({deleted:true,message:'Período removido.'});
 });
 app.get('/api/subjects', auth, requireAnyPermission(PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_COURSES), async (_req,res) => res.json(await prisma.subject.findMany({include:{course:true,period:true},orderBy:{name:'asc'}})));
 app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const p=z.object({name:z.string().trim().min(2),courseId:z.string(),periodId:z.string()}).safeParse(req.body);
+  const p=z.object({name:z.string().trim().min(2).max(120),courseId:z.string(),periodId:z.string()}).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Dados da disciplina inválidos.'});
   const period=await prisma.period.findUnique({where:{id:p.data.periodId},select:{id:true,courseId:true}});
   if(!period)return res.status(404).json({message:'Período não encontrado.'});
@@ -279,6 +336,50 @@ app.post('/api/subjects', auth, requirePermission(PermissionKey.MANAGE_COURSES),
     if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome neste curso e período.'});
     throw error;
   }
+});
+app.patch('/api/subjects/:id', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Nome da disciplina inválido.'});
+  try {
+    res.json(await prisma.subject.update({where:{id:req.params.id},data:{name:p.data.name}}));
+  } catch (error) {
+    if((error as {code?:string}).code==='P2025')return res.status(404).json({message:'Disciplina não encontrada.'});
+    if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma disciplina com esse nome neste período.'});
+    throw error;
+  }
+});
+app.delete('/api/subjects/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const subject=await prisma.subject.findUnique({where:{id:req.params.id},include:{_count:{select:{contents:true,assessments:true}}}});
+  if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
+  if(subject._count.contents>0||subject._count.assessments>0){
+    return res.status(409).json({message:'Esta disciplina possui materiais ou avaliações vinculados e não pode ser excluída.'});
+  }
+  await prisma.subject.delete({where:{id:subject.id}});
+  res.json({deleted:true,message:'Disciplina removida.'});
+});
+app.post('/api/courses/import-csv', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({csv:z.string().trim().min(3).max(500_000)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe o conteúdo CSV no formato curso;periodo;disciplina.'});
+  const lines=p.data.csv.replace(/\r/g,'\n').split('\n').map(l=>l.trim()).filter(Boolean);
+  const rows:{course:string;period:string;subject:string}[]=[];
+  for(let idx=0;idx<lines.length;idx++){
+    const delimiter=lines[idx].includes(';')?';':',';
+    const parts=lines[idx].split(delimiter).map(cell=>cell.trim().replace(/^"|"$/g,''));
+    if(idx===0&&parts[0]?.toLowerCase()==='curso'&&parts[2]?.toLowerCase().startsWith('disciplina'))continue;
+    if(parts.length<3||!parts[0]||!parts[1]||!parts[2]){
+      return res.status(400).json({message:`Linha ${idx+1} inválida no CSV. Use o formato curso;periodo;disciplina.`});
+    }
+    rows.push({course:parts[0],period:parts[1],subject:parts[2]});
+  }
+  if(!rows.length)return res.status(400).json({message:'Nenhuma linha válida encontrada para importação.'});
+  await prisma.$transaction(async tx=>{
+    for(const row of rows){
+      const course=await tx.course.upsert({where:{name:row.course},update:{},create:{name:row.course}});
+      const period=await tx.period.upsert({where:{label_courseId:{label:row.period,courseId:course.id}},update:{},create:{label:row.period,courseId:course.id}});
+      await tx.subject.upsert({where:{name_courseId_periodId:{name:row.subject,courseId:course.id,periodId:period.id}},update:{},create:{name:row.subject,courseId:course.id,periodId:period.id}});
+    }
+  });
+  res.status(201).json({importedRows:rows.length,message:`${rows.length} disciplina(s) processada(s) com sucesso.`});
 });
 app.get('/api/contents', auth, requirePermission(PermissionKey.VIEW_MATERIALS), async (req:AuthRequest,res) => {
   const items=await prisma.content.findMany({where:req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{},include:{subject:{include:{course:true,period:true}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});

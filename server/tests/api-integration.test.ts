@@ -320,4 +320,50 @@ describe('API integration & RBAC', () => {
       });
     }
   });
+
+  it('permite CRUD completo da estrutura academica, importacao CSV e bloqueia exclusao com vinculos (UX-04)', async () => {
+    const admin = await loginAs('Teste', 'Teste123');
+    const headers = { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' };
+    const courseName = `Curso CSV Teste ${Date.now()}`;
+
+    const csvRes = await fetch(`${baseUrl}/courses/import-csv`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        csv: `curso;periodo;disciplina\n${courseName};1º período;Algoritmos I\n${courseName};2º período;Estrutura de Dados`,
+      }),
+    });
+    assert.equal(csvRes.status, 201);
+
+    const courses = (await (await fetch(`${baseUrl}/courses`, { headers })).json()) as Array<{
+      id: string;
+      name: string;
+      periods: Array<{ id: string }>;
+      subjects: Array<{ id: string; _count: { contents: number; assessments: number } }>;
+    }>;
+    const imported = courses.find(c => c.name === courseName)!;
+    assert.ok(imported);
+    assert.equal(imported.periods.length, 2);
+    assert.equal(imported.subjects.length, 2);
+
+    const renameRes = await fetch(`${baseUrl}/courses/${imported.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ name: `${courseName} Renomeado` }),
+    });
+    assert.equal(renameRes.status, 200);
+
+    const linkedCourse = courses.find(c => c.subjects.some(s => s._count.contents > 0 || s._count.assessments > 0))!;
+    const blockedDelete = await fetch(`${baseUrl}/courses/${linkedCourse.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${admin.token}` },
+    });
+    assert.equal(blockedDelete.status, 409);
+
+    const cleanDelete = await fetch(`${baseUrl}/courses/${imported.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${admin.token}` },
+    });
+    assert.equal(cleanDelete.status, 200);
+  });
 });

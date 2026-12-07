@@ -1,0 +1,106 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import { app, prisma } from '../src/index.js';
+
+describe('API integration & RBAC', () => {
+  let server: Server;
+  let baseUrl = '';
+
+  before(async () => {
+    await new Promise<void>((resolve) => {
+      server = app.listen(0, '127.0.0.1', () => {
+        const addr = server.address() as { port: number };
+        baseUrl = `http://127.0.0.1:${addr.port}/api`;
+        resolve();
+      });
+    });
+  });
+
+  after(async () => {
+    await new Promise<void>((resolve, reject) => server.close(err => (err ? reject(err) : resolve())));
+    await prisma.$disconnect();
+  });
+
+  async function loginAs(email: string, password: string) {
+    const res = await fetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    assert.equal(res.status, 200, `Login falhou para ${email}`);
+    return res.json() as Promise<{ token: string; user: { id: string; role: string; permissions: string[] } }>;
+  }
+
+  it('responde healthcheck publico e bloqueia rotas protegidas sem token (401)', async () => {
+    const health = await fetch(`${baseUrl}/health`);
+    assert.equal(health.status, 200);
+    const unauth = await fetch(`${baseUrl}/dashboard`);
+    assert.equal(unauth.status, 401);
+  });
+
+  it('isola perfil STUDENT (403) e oculta gabarito/sugestoes para APOIO', async () => {
+    const student = await loginAs('TesteAluno', 'TesteAluno123');
+    const dashRes = await fetch(`${baseUrl}/dashboard`, {
+      headers: { Authorization: `Bearer ${student.token}` },
+    });
+    assert.equal(dashRes.status, 403);
+
+    const apoio = await loginAs('TesteApoio', 'TesteApoio123');
+    const assessments = (await (
+      await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
+    ).json()) as Array<{ questions: Array<{ answerKey: string | null; rubric: string | null; options: Array<{ isCorrect?: boolean }> }> }>;
+
+    assert.ok(assessments.length > 0);
+    for (const assessment of assessments) {
+      for (const question of assessment.questions) {
+        assert.equal(question.answerKey, null);
+        assert.equal(question.rubric, null);
+        for (const opt of question.options) {
+          assert.equal(opt.isCorrect, undefined);
+        }
+      }
+    }
+
+    const submissions = (await (
+      await fetch(`${baseUrl}/submissions`, { headers: { Authorization: `Bearer ${apoio.token}` } })
+    ).json()) as Array<{ answers: Array<{ suggestedScore: number | null; feedback: string | null }> }>;
+    for (const sub of submissions) {
+      for (const ans of sub.answers) {
+        assert.equal(ans.suggestedScore, null);
+        assert.equal(ans.feedback, null);
+      }
+    }
+  });
+
+  it('impede professor de listar materiais de outro autor', async () => {
+    const admin = await loginAs('Teste', 'Teste123');
+    const prof = await loginAs('TesteProfessor', 'TesteProf123');
+    const subjects = (await (
+      await fetch(`${baseUrl}/subjects`, { headers: { Authorization: `Bearer ${admin.token}` } })
+    ).json()) as Array<{ id: string }>;
+
+    const fd = new FormData();
+    fd.append('title', 'MATERIAL EXCLUSIVO ADMIN TESTE');
+    fd.append('subjectId', subjects[0].id);
+    const createdRes = await fetch(`${baseUrl}/contents`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${admin.token}` },
+      body: fd,
+    });
+    assert.equal(createdRes.status, 201);
+    const created = (await createdRes.json()) as { id: string };
+
+    try {
+      const profContents = (await (
+        await fetch(`${baseUrl}/contents`, { headers: { Authorization: `Bearer ${prof.token}` } })
+      ).json()) as Array<{ id: string }>;
+      assert.ok(!profContents.some(c => c.id === created.id));
+    } finally {
+      await fetch(`${baseUrl}/contents/${created.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      });
+    }
+  });
+});

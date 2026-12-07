@@ -14,7 +14,9 @@
     "dev": "concurrently \"npm:dev:server\" \"npm:dev:client\"",
     "dev:server": "npm --workspace server run dev",
     "dev:client": "npm --workspace client run dev",
-    "build": "npm --workspace client run build && npm --workspace server run build"
+    "build": "npm --workspace client run build && npm --workspace server run build",
+    "test": "npm --workspace server run test",
+    "typecheck": "npm --workspace server run typecheck && npm --workspace client run typecheck"
   },
   "devDependencies": {
     "concurrently": "^9.2.5"

@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, Arquivos]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: piaa_test
+          POSTGRES_USER: piaa
+          POSTGRES_PASSWORD: piaa_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://piaa:piaa_test_password@127.0.0.1:5432/piaa_test?schema=public
+      JWT_SECRET: ci-test-secret-with-at-least-thirty-two-characters-long
+      LOCAL_OCR_ENABLED: "true"
+      AI_PROVIDER: none
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma Client & deploy migrations
+        run: |
+          npm --workspace server run prisma:generate
+          npm --workspace server run prisma:deploy
+
+      - name: Seed initial & demo data
+        run: |
+          npm --workspace server run seed
+          npm --workspace server run seed:demo
+
+      - name: Run typecheck & unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build client & server
+        run: npm run build

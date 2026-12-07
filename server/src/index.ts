@@ -19,7 +19,7 @@ import { segmentAnswersByQuestion } from './services/answer-segmentation.js';
 import { evaluateObjectiveAnswer } from './services/option-detection.js';
 import { parseAssessmentText } from './services/assessment-import.js';
 import { requiredPermissionForTransition } from './services/assessment-workflow.js';
-import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS } from './services/permissions.js';
+import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS, validatePermissionDependencies } from './services/permissions.js';
 
 const app = express();
 const prisma = new PrismaClient();
@@ -158,19 +158,9 @@ app.get('/api/admin/permissions',auth,allow(Role.ADMIN),async(_req,res)=>{
 app.put('/api/admin/permissions',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
   const parsed=z.object({role:z.enum([Role.PROFESSOR,Role.APOIO,Role.COORDENADOR]),permissions:z.array(z.nativeEnum(PermissionKey)).max(PERMISSION_CATALOG.length)}).refine(value=>new Set(value.permissions).size===value.permissions.length).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:'Perfil ou lista de permissões inválida.'});
-  const enabled=new Set(parsed.data.permissions);const dependencies:[PermissionKey,PermissionKey[]][]=[
-    [PermissionKey.MANAGE_MATERIALS,[PermissionKey.VIEW_MATERIALS]],
-    [PermissionKey.CREATE_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS,PermissionKey.VIEW_MATERIALS]],
-    [PermissionKey.REVIEW_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS]],
-    [PermissionKey.SEND_TO_SUPPORT,[PermissionKey.VIEW_ASSESSMENTS]],
-    [PermissionKey.DOWNLOAD_ASSESSMENTS,[PermissionKey.VIEW_ASSESSMENTS]],
-    [PermissionKey.UPLOAD_SCANS,[PermissionKey.VIEW_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS]],
-    [PermissionKey.REVIEW_ANSWERS,[PermissionKey.VIEW_SUBMISSIONS]],
-    [PermissionKey.MANAGE_COURSES,[PermissionKey.VIEW_MATERIALS]],
-  ];
-  const missing=dependencies.find(([permission,requires])=>enabled.has(permission)&&requires.some(required=>!enabled.has(required)));
-  if(missing)return res.status(400).json({message:`A permissão ${missing[0]} depende de: ${missing[1].join(', ')}.`});
-  if(enabled.has(PermissionKey.USE_AI)&&!enabled.has(PermissionKey.CREATE_ASSESSMENTS)&&!enabled.has(PermissionKey.REVIEW_ANSWERS))return res.status(400).json({message:'Solicitar recursos de IA depende de criar avaliações ou revisar respostas.'});
+  const dependencyError=validatePermissionDependencies(parsed.data.permissions);
+  if(dependencyError)return res.status(400).json({message:dependencyError});
+  const enabled=new Set(parsed.data.permissions);
   const rows=PERMISSION_CATALOG.map(item=>({role:parsed.data.role,permission:item.key,enabled:enabled.has(item.key),updatedById:req.user!.id,updatedAt:new Date()}));
   await prisma.$transaction([prisma.rolePermission.deleteMany({where:{role:parsed.data.role}}),prisma.rolePermission.createMany({data:rows})]);
   res.json({role:parsed.data.role,permissions:parsed.data.permissions});
@@ -491,4 +481,7 @@ app.use((err:unknown,req:express.Request,res:express.Response,_next:express.Next
   }
   res.status(500).json({message:'Erro interno. Tente novamente.'});
 });
-app.listen(PORT,'127.0.0.1',()=>console.log(`PIAA API disponível em http://localhost:${PORT}`));
+export { app, prisma };
+if (config.nodeEnv !== 'test' && process.env.PIAA_SKIP_LISTEN !== 'true') {
+  app.listen(PORT,'127.0.0.1',()=>console.log(`PIAA API disponível em http://localhost:${PORT}`));
+}

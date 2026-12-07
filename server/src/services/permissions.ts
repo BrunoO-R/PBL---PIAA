@@ -26,3 +26,32 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, 'ADMIN'>, Permission
 export const ROLE_LABELS: Record<Exclude<Role, 'ADMIN'>, string> = {
   [Role.PROFESSOR]:'Professor',[Role.APOIO]:'Apoio acadêmico',[Role.COORDENADOR]:'Coordenador',[Role.STUDENT]:'Aluno',
 };
+
+export const PERMISSION_DEPENDENCIES: [PermissionKey, PermissionKey[]][] = [
+  [PermissionKey.MANAGE_MATERIALS, [PermissionKey.VIEW_MATERIALS]],
+  [PermissionKey.CREATE_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS, PermissionKey.VIEW_MATERIALS]],
+  [PermissionKey.REVIEW_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS]],
+  [PermissionKey.SEND_TO_SUPPORT, [PermissionKey.VIEW_ASSESSMENTS]],
+  [PermissionKey.DOWNLOAD_ASSESSMENTS, [PermissionKey.VIEW_ASSESSMENTS]],
+  [PermissionKey.UPLOAD_SCANS, [PermissionKey.VIEW_ASSESSMENTS, PermissionKey.VIEW_SUBMISSIONS]],
+  [PermissionKey.REVIEW_ANSWERS, [PermissionKey.VIEW_SUBMISSIONS]],
+  [PermissionKey.MANAGE_COURSES, [PermissionKey.VIEW_MATERIALS]],
+];
+
+export function validatePermissionDependencies(permissions: PermissionKey[]): string | null {
+  const enabled = new Set(permissions);
+  const missing = PERMISSION_DEPENDENCIES.find(
+    ([permission, requires]) => enabled.has(permission) && requires.some(required => !enabled.has(required)),
+  );
+  if (missing) {
+    return `A permissão ${missing[0]} depende de: ${missing[1].join(', ')}.`;
+  }
+  if (
+    enabled.has(PermissionKey.USE_AI) &&
+    !enabled.has(PermissionKey.CREATE_ASSESSMENTS) &&
+    !enabled.has(PermissionKey.REVIEW_ANSWERS)
+  ) {
+    return 'Solicitar recursos de IA depende de criar avaliações ou revisar respostas.';
+  }
+  return null;
+}

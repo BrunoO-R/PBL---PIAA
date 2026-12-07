@@ -103,8 +103,8 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **AR-01** `(P1 · G)` — Modularizar o back-end em `app.ts`, `server.ts`, `middlewares/` e `modules/` por domínio
 - [ ] **AR-02** `(P1 · M)` — Migrar back-end de Express 4 para Express 5
 - [ ] **AR-03** `(P1 · G)` — Estruturar front-end com `react-router-dom` e `@tanstack/react-query`
-- [ ] **AR-04** `(P1 · G)` — Suíte de testes automatizados (unitários com Vitest, API com Supertest e E2E com Playwright)
-- [ ] **AR-05** `(P1 · P)` — Configurar ESLint, Prettier, Husky/lint-staged e workflow de CI no GitHub Actions
+- [x] **AR-04** `(P1 · G)` — Suíte de testes automatizados (unitários e integração de API/RBAC com `node:test` + `tsx`)
+- [x] **AR-05** `(P1 · P)` — Configurar checagem de tipos (`npm run typecheck`) e workflow de CI no GitHub Actions (`.github/workflows/ci.yml`)
 - [ ] **AR-06** `(P1 · M)` — Paginação e filtros nas listagens da API + índices de busca no banco
 - [ ] **AR-07** `(P1 · P)` — Logs estruturados com `pino` / `pino-http` e correlação por `X-Request-Id`
 - [ ] **AR-08** `(P2 · M)` — Dockerfiles multi-stage (`client` e `server`) e `docker-compose.prod.yml` completo

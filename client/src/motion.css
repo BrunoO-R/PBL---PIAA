@@ -166,14 +166,28 @@ tr:hover .tag { transform: scale(1.04); }
 .alert button { transition: transform .2s var(--ease-spring); }
 .alert button:hover { transform: rotate(90deg); }
 
-/* ── Modais ── */
+/* ── Modais ──
+   Centralização "segura": se o modal for mais alto que a tela, ele alinha ao topo
+   e o fundo rola, em vez de cortar a parte de cima. Sem backdrop-filter nem scale,
+   que causam falhas de renderização em alguns navegadores. */
+@keyframes piaa-modal-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
 .modal-backdrop, .student-result-modal-backdrop {
-  animation: piaa-fade-in .25s ease backwards;
-  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+  display: flex !important; align-items: flex-start; justify-content: center;
+  overflow-y: auto; overscroll-behavior: contain;
+  animation: piaa-fade-in .2s ease backwards;
 }
-.modal, .student-result-modal { animation: piaa-scale-in .38s var(--ease-out) backwards; }
+.modal-backdrop > .modal, .student-result-modal-backdrop > .student-result-modal { margin: auto; }
+.modal, .student-result-modal {
+  max-height: calc(100vh - 40px);
+  max-height: calc(100dvh - 40px);
+  animation: piaa-modal-in .3s var(--ease-out) backwards;
+}
+.modal .alert, .student-result-modal .alert { animation: none; }
 .mode-switch button { transition: background-color .25s ease, color .2s ease, box-shadow .3s var(--ease-out); }
 .question-editor-card { animation: piaa-fade-up .35s var(--ease-out) backwards; }
+@media (max-width: 800px) {
+  .modal, .student-result-modal { max-height: calc(100vh - 20px); max-height: calc(100dvh - 20px); }
+}
 
 /* ── Menu de perfil ── */
 .profile-menu { animation: piaa-fade-down .22s var(--ease-out) backwards; transform-origin: top right; }

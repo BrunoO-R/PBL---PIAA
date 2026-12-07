@@ -1,0 +1,16 @@
+[Unit]
+Description=PIAA API (Express/Prisma)
+After=network.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+WorkingDirectory=/var/www/PBL---PIAA/server
+Environment=NODE_ENV=production
+ExecStart=/usr/local/bin/node dist/src/index.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

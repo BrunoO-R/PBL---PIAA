@@ -72,14 +72,14 @@ API: `http://localhost:3333/api/health`
 
 ## Contas locais de desenvolvimento e demonstração
 - `seed` cria a conta administrativa inicial `Teste` (`teste@piaa.local`).
-- `seed:demo` cria de forma idempotente as contas `TesteProfessor`, `TesteApoio`, `TesteCoordenador` e `TesteAluno`, além de materiais sintéticos, avaliações e uma prova digitalizada de teste (`DEMO-ALUNO-001`).
+- `seed:demo` cria de forma idempotente as contas de demonstração, materiais sintéticos, avaliações e uma prova digitalizada de teste (`DEMO-ALUNO-001`). Também cadastra três turmas com seis alunos fictícios (dois por turma) e duas disciplinas por turma.
 - As credenciais iniciais de desenvolvimento estão definidas em `server/prisma/seed.ts` e `server/prisma/seed-demo.ts` (podendo ser sobrescritas via variáveis `DEMO_*_PASSWORD` no `server/.env`). **Altere todas as senhas e configure um `JWT_SECRET` forte antes de qualquer ambiente compartilhado.**
 
 ## Funcionalidades já implementadas
 - Login e autenticação JWT.
-- Perfis ADMIN, PROFESSOR, APOIO, COORDENADOR e STUDENT. O perfil STUDENT tem acesso restrito; consulta de notas depende de vínculo acadêmico futuro.
+- Perfis ADMIN, PROFESSOR, APOIO, COORDENADOR e STUDENT. O cadastro de aluno exige matrícula e turma. A consulta de notas permanece restrita até a área acadêmica do aluno ser habilitada.
 - Dashboard com indicadores.
-- Cadastro de cursos e disciplinas pela API (restrito a ADMIN).
+- Cadastro de cursos, disciplinas, turmas e alunos pela interface (permissão de estrutura acadêmica).
 - Cadastro de materiais e upload de documentos.
 - Avaliações com múltiplas questões (objetivas e discursivas), com criação manual, importação de arquivo (PDF/DOCX/PPTX) ou geração assistida por IA.
 - Fluxo de status: rascunho, revisão, aprovada, enviada ao apoio e concluída.

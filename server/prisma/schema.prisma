@@ -58,99 +58,134 @@ enum PermissionKey {
   REVIEW_ANSWERS
   VIEW_ANSWER_KEY
   USE_AI
+  VIEW_RESULTS
 }
 
 model User {
-  id          String       @id @default(cuid())
-  name        String
-  email       String       @unique
-  passwordHash String
-  role        Role         @default(PROFESSOR)
-  active      Boolean      @default(true)
-  tokenVersion Int         @default(0)
-  failedLogins Int         @default(0)
-  lockedUntil  DateTime?
-  mustChangePassword Boolean @default(false)
-  createdAt   DateTime     @default(now())
-  contents    Content[]
-  assessments Assessment[]
-  reviewedAssessments Assessment[] @relation("AssessmentReview")
-  reviewedAnswers Answer[] @relation("AnswerReview")
-  gradeChanges GradeChange[] @relation("GradeChanger")
-  updatedSettings SystemSetting[] @relation("SettingsUpdater")
-  updatedPermissions RolePermission[] @relation("PermissionUpdater")
+  id                  String           @id @default(cuid())
+  name                String
+  email               String           @unique
+  passwordHash        String
+  role                Role             @default(PROFESSOR)
+  active              Boolean          @default(true)
+  tokenVersion        Int              @default(0)
+  failedLogins        Int              @default(0)
+  lockedUntil         DateTime?
+  mustChangePassword  Boolean          @default(false)
+  matriculation       String?          @unique
+  classId             String?
+  academicClass       AcademicClass?   @relation(fields: [classId], references: [id], onDelete: SetNull)
+  createdAt           DateTime         @default(now())
+  contents            Content[]
+  assessments         Assessment[]
+  reviewedAssessments Assessment[]     @relation("AssessmentReview")
+  reviewedAnswers     Answer[]         @relation("AnswerReview")
+  gradeChanges        GradeChange[]    @relation("GradeChanger")
+  updatedSettings     SystemSetting[]  @relation("SettingsUpdater")
+  updatedPermissions  RolePermission[] @relation("PermissionUpdater")
 }
 
 model Course {
-  id       String    @id @default(cuid())
-  name     String    @unique
+  id       String          @id @default(cuid())
+  name     String          @unique
   periods  Period[]
   subjects Subject[]
+  classes  AcademicClass[]
 }
 
 model Period {
-  id       String    @id @default(cuid())
+  id       String          @id @default(cuid())
   label    String
   courseId String
-  course   Course    @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  course   Course          @relation(fields: [courseId], references: [id], onDelete: Cascade)
   subjects Subject[]
+  classes  AcademicClass[]
 
   @@unique([label, courseId])
 }
 
 model Subject {
-  id          String       @id @default(cuid())
+  id          String         @id @default(cuid())
   name        String
   courseId    String
   periodId    String
-  course      Course       @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  period      Period       @relation(fields: [periodId], references: [id], onDelete: Cascade)
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  period      Period         @relation(fields: [periodId], references: [id], onDelete: Cascade)
   contents    Content[]
   assessments Assessment[]
+  classes     ClassSubject[]
 
   @@unique([name, courseId, periodId])
 }
 
+model AcademicClass {
+  id          String         @id @default(cuid())
+  name        String
+  courseId    String
+  periodId    String
+  createdAt   DateTime       @default(now())
+  course      Course         @relation(fields: [courseId], references: [id], onDelete: Restrict)
+  period      Period         @relation(fields: [periodId], references: [id], onDelete: Restrict)
+  subjects    ClassSubject[]
+  students    User[]
+  assessments Assessment[]
+
+  @@unique([name, courseId, periodId])
+  @@index([courseId, periodId])
+}
+
+model ClassSubject {
+  classId       String
+  subjectId     String
+  academicClass AcademicClass @relation(fields: [classId], references: [id], onDelete: Cascade)
+  subject       Subject       @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@id([classId, subjectId])
+  @@index([subjectId])
+}
+
 model Content {
-  id          String   @id @default(cuid())
-  title       String
-  description String?
-  fileName    String?
-  filePath    String?
-  mimeType    String?
-  extractedText String? @db.Text
+  id               String                  @id @default(cuid())
+  title            String
+  description      String?
+  fileName         String?
+  filePath         String?
+  mimeType         String?
+  extractedText    String?                 @db.Text
   extractionStatus ContentExtractionStatus @default(NOT_REQUIRED)
-  extractionError String? @db.Text
-  extractedAt DateTime?
-  subjectId   String
-  professorId String
-  createdAt   DateTime @default(now())
-  subject     Subject  @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-  professor   User     @relation(fields: [professorId], references: [id])
-  assessments Assessment[] @relation("AssessmentSources")
+  extractionError  String?                 @db.Text
+  extractedAt      DateTime?
+  subjectId        String
+  professorId      String
+  createdAt        DateTime                @default(now())
+  subject          Subject                 @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  professor        User                    @relation(fields: [professorId], references: [id])
+  assessments      Assessment[]            @relation("AssessmentSources")
 }
 
 model Assessment {
-  id          String           @id @default(cuid())
-  title       String
-  semester    String
-  year        Int
-  status      AssessmentStatus @default(DRAFT)
-  subjectId   String
-  professorId String
-  createdAt   DateTime         @default(now())
-  updatedAt   DateTime         @updatedAt
+  id                 String           @id @default(cuid())
+  title              String
+  semester           String
+  year               Int
+  status             AssessmentStatus @default(DRAFT)
+  subjectId          String
+  classId            String?
+  professorId        String
+  createdAt          DateTime         @default(now())
+  updatedAt          DateTime         @updatedAt
   generationProvider String?
-  generationModel String?
-  reviewNotes String? @db.Text
-  reviewedAt DateTime?
-  reviewedById String?
-  subject     Subject          @relation(fields: [subjectId], references: [id])
-  professor   User             @relation(fields: [professorId], references: [id])
-  questions   Question[]
-  submissions Submission[]
-  sourceContents Content[] @relation("AssessmentSources")
-  reviewedBy User? @relation("AssessmentReview", fields: [reviewedById], references: [id])
+  generationModel    String?
+  reviewNotes        String?          @db.Text
+  reviewedAt         DateTime?
+  reviewedById       String?
+  subject            Subject          @relation(fields: [subjectId], references: [id])
+  academicClass      AcademicClass?   @relation(fields: [classId], references: [id], onDelete: SetNull)
+  professor          User             @relation(fields: [professorId], references: [id])
+  questions          Question[]
+  submissions        Submission[]
+  sourceContents     Content[]        @relation("AssessmentSources")
+  reviewedBy         User?            @relation("AssessmentReview", fields: [reviewedById], references: [id])
 }
 
 model Question {
@@ -177,42 +212,42 @@ model Option {
 }
 
 model Submission {
-  id           String           @id @default(cuid())
-  studentCode  String
-  studentName  String?
-  filePath     String
-  fileName     String?
-  mimeType     String?
-  status       SubmissionStatus @default(UPLOADED)
-  totalScore   Decimal?         @db.Decimal(5, 2)
-  transcriptionText String? @db.Text
-  processingEngine String?
-  processedAt DateTime?
-  assessmentId String
-  createdAt    DateTime         @default(now())
-  assessment   Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
-  answers      Answer[]
+  id                String           @id @default(cuid())
+  studentCode       String
+  studentName       String?
+  filePath          String
+  fileName          String?
+  mimeType          String?
+  status            SubmissionStatus @default(UPLOADED)
+  totalScore        Decimal?         @db.Decimal(5, 2)
+  transcriptionText String?          @db.Text
+  processingEngine  String?
+  processedAt       DateTime?
+  assessmentId      String
+  createdAt         DateTime         @default(now())
+  assessment        Assessment       @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  answers           Answer[]
 
   @@unique([assessmentId, studentCode])
 }
 
 model Answer {
-  id              String     @id @default(cuid())
-  questionId      String
-  submissionId    String
-  transcribedText String?
-  awardedScore    Decimal?   @db.Decimal(5, 2)
-  feedback        String?
-  needsHumanReview Boolean   @default(false)
+  id                  String        @id @default(cuid())
+  questionId          String
+  submissionId        String
+  transcribedText     String?
+  awardedScore        Decimal?      @db.Decimal(5, 2)
+  feedback            String?
+  needsHumanReview    Boolean       @default(false)
   selectedOptionLabel String?
-  suggestedScore Decimal?    @db.Decimal(5, 2)
-  confidence Float?
-  reviewedById String?
-  reviewedAt DateTime?
-  submission      Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
-  question        Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  reviewedBy User? @relation("AnswerReview", fields: [reviewedById], references: [id])
-  gradeChanges GradeChange[]
+  suggestedScore      Decimal?      @db.Decimal(5, 2)
+  confidence          Float?
+  reviewedById        String?
+  reviewedAt          DateTime?
+  submission          Submission    @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  question            Question      @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  reviewedBy          User?         @relation("AnswerReview", fields: [reviewedById], references: [id])
+  gradeChanges        GradeChange[]
 
   @@unique([questionId, submissionId])
 }
@@ -232,15 +267,15 @@ model GradeChange {
 }
 
 model SystemSetting {
-  id                String   @id @default("main")
-  institutionName  String   @default("UNIVC · Vale do Cricaré")
-  defaultSemester  String   @default("2026/2")
-  defaultYear       Int      @default(2026)
-  localOcrEnabled   Boolean  @default(true)
-  requireIndependentReview Boolean @default(true)
-  updatedAt         DateTime @updatedAt
-  updatedById       String?
-  updatedBy         User?    @relation("SettingsUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+  id                       String   @id @default("main")
+  institutionName          String   @default("UNIVC · Vale do Cricaré")
+  defaultSemester          String   @default("2026/2")
+  defaultYear              Int      @default(2026)
+  localOcrEnabled          Boolean  @default(true)
+  requireIndependentReview Boolean  @default(true)
+  updatedAt                DateTime @updatedAt
+  updatedById              String?
+  updatedBy                User?    @relation("SettingsUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
 }
 
 model RolePermission {

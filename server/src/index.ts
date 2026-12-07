@@ -9,7 +9,7 @@ import multer from 'multer';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import { PrismaClient, Role, AssessmentStatus, QuestionType, PermissionKey } from '@prisma/client';
+import { Prisma, PrismaClient, Role, AssessmentStatus, QuestionType, PermissionKey } from '@prisma/client';
 import { z } from 'zod';
 import PDFDocument from 'pdfkit';
 import { config } from './config.js';
@@ -252,7 +252,7 @@ app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) =
     const refreshed = await prisma.user.update({
       where: { id: user.id },
       data: { failedLogins: 0, lockedUntil: null },
-      select: { id: true, name: true, email: true, role: true, tokenVersion: true, mustChangePassword: true },
+      select: { id: true, name: true, email: true, role: true, tokenVersion: true, mustChangePassword: true, matriculation:true, academicClass:{select:{id:true,name:true}} },
     });
     const token = signAccessToken(refreshed);
     res.json({
@@ -263,6 +263,8 @@ app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) =
         email: refreshed.email,
         role: refreshed.role,
         mustChangePassword: refreshed.mustChangePassword,
+        matriculation:refreshed.matriculation,
+        academicClass:refreshed.academicClass,
         permissions: await permissionsFor(refreshed.role),
         impersonationAvailable: adminImpersonationEnabled && refreshed.role === Role.ADMIN,
       },
@@ -327,7 +329,7 @@ app.post('/api/auth/logout', auth, async (req: AuthRequest, res) => {
   res.json({ message: 'Sessão encerrada.' });
 });
 app.get('/api/auth/me', auth, async (req:AuthRequest,res) => {
-  const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true,mustChangePassword:true} });
+  const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true,mustChangePassword:true,matriculation:true,academicClass:{select:{id:true,name:true}}} });
   const administrator=req.user!.impersonatedBy?await prisma.user.findUnique({where:{id:req.user!.impersonatedBy},select:{id:true,name:true}}):null;
   res.json(user?{...user,permissions:await permissionsFor(user.role),impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN,...(administrator?{impersonatedBy:administrator}:{})}:null);
 });
@@ -345,15 +347,31 @@ app.post('/api/admin/impersonate/:id',auth,allow(Role.ADMIN),async(req:AuthReque
   console.info(`Visualização temporária: ADMIN ${req.user!.id} como ${target.role} ${target.id}`);
   res.json({token,user:{id:target.id,name:target.name,email:target.email,role:target.role,permissions:await permissionsFor(target.role),impersonatedBy:req.user!.id}});
 });
+app.post('/api/admin/impersonate-profile/:role',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
+  if(!adminImpersonationEnabled)return res.status(404).json({message:'A visualização temporária de perfis está desativada neste ambiente.'});
+  if(req.user!.impersonatedBy)return res.status(403).json({message:'Encerre a visualização atual antes de trocar de perfil.'});
+  const role=String(req.params.role).toUpperCase() as Role;
+  if(!Object.values(Role).includes(role)||role===Role.ADMIN)return res.status(400).json({message:'Perfil inválido para teste.'});
+  const [target,administrator]=await Promise.all([
+    prisma.user.findFirst({where:{role,active:true},orderBy:[{createdAt:'asc'},{id:'asc'}],select:{id:true,name:true,email:true,role:true,active:true,tokenVersion:true}}),
+    prisma.user.findUnique({where:{id:req.user!.id},select:{tokenVersion:true}}),
+  ]);
+  if(!target||!administrator)return res.status(404).json({message:`Não há uma conta ativa do perfil ${role} para testar.`});
+  const token=signAccessToken(target,{impersonatedBy:req.user!.id,adminTokenVersion:administrator.tokenVersion,expiresIn:'30m'});
+  console.info(`Visualização temporária: ADMIN ${req.user!.id} como perfil ${role}`);
+  res.json({token,user:{id:target.id,name:target.name,email:target.email,role:target.role,permissions:await permissionsFor(target.role),impersonatedBy:req.user!.id}});
+});
 
 app.get('/api/admin/permissions',auth,allow(Role.ADMIN),async(_req,res)=>{
   const roles=[Role.PROFESSOR,Role.APOIO,Role.COORDENADOR,Role.STUDENT];
-  const data=await Promise.all(roles.map(async role=>({role,label:ROLE_LABELS[role],editable:role!==Role.STUDENT,permissions:await permissionsFor(role)})));
+  const data=await Promise.all(roles.map(async role=>({role,label:ROLE_LABELS[role],editable:true,permissions:await permissionsFor(role)})));
   res.json({catalog:PERMISSION_CATALOG,roles:data,adminFixed:true});
 });
 app.put('/api/admin/permissions',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
-  const parsed=z.object({role:z.enum([Role.PROFESSOR,Role.APOIO,Role.COORDENADOR]),permissions:z.array(z.nativeEnum(PermissionKey)).max(PERMISSION_CATALOG.length)}).refine(value=>new Set(value.permissions).size===value.permissions.length).safeParse(req.body);
+  const parsed=z.object({role:z.enum([Role.PROFESSOR,Role.APOIO,Role.COORDENADOR,Role.STUDENT]),permissions:z.array(z.nativeEnum(PermissionKey)).max(PERMISSION_CATALOG.length)}).refine(value=>new Set(value.permissions).size===value.permissions.length).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:'Perfil ou lista de permissões inválida.'});
+  const studentPermissions:PermissionKey[]=[PermissionKey.VIEW_MATERIALS,PermissionKey.VIEW_RESULTS];
+  if(parsed.data.role===Role.STUDENT&&parsed.data.permissions.some(permission=>!studentPermissions.includes(permission)))return res.status(400).json({message:'O perfil Aluno só pode consultar materiais e os próprios resultados.'});
   const dependencyError=validatePermissionDependencies(parsed.data.permissions);
   if(dependencyError)return res.status(400).json({message:dependencyError});
   const enabled=new Set(parsed.data.permissions);
@@ -365,7 +383,7 @@ app.put('/api/admin/permissions',auth,allow(Role.ADMIN),async(req:AuthRequest,re
 app.get('/api/users', auth, allow(Role.ADMIN), async (_req,res) => {
   try {
     res.json(await prisma.user.findMany({
-      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,matriculation:true,classId:true},
       orderBy:[{active:'desc'},{name:'asc'}],
     }));
   } catch (error) {
@@ -379,15 +397,19 @@ app.post('/api/users', auth, allow(Role.ADMIN), async (req,res) => {
     email:z.string().trim().email().max(254),
     password:z.string().min(1).max(100),
     role:z.nativeEnum(Role),
+    matriculation:z.string().trim().min(3).max(30).optional(),
+    classId:z.string().optional(),
   }).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:`Informe nome, e-mail, senha com pelo menos ${PASSWORD_MIN_LENGTH} caracteres e perfil.`});
   const policy=validatePassword(parsed.data.password);
   if(!policy.ok)return res.status(400).json({message:policy.message});
+  if(parsed.data.role===Role.STUDENT&&(!parsed.data.matriculation||!parsed.data.classId))return res.status(400).json({message:'Para cadastrar um aluno, informe a matrícula e a turma.'});
+  if(parsed.data.classId&&!await prisma.academicClass.findUnique({where:{id:parsed.data.classId},select:{id:true}}))return res.status(404).json({message:'Turma não encontrada.'});
   try {
     const {password,email,...fields}=parsed.data;
     const created=await prisma.user.create({
       data:{...fields,email:email.toLowerCase(),passwordHash:await bcrypt.hash(password,12),mustChangePassword:true},
-      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true,matriculation:true,classId:true},
     });
     res.status(201).json(created);
   } catch(error) {
@@ -403,8 +425,15 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
     password:z.string().min(1).max(100).optional(),
     role:z.nativeEnum(Role).optional(),
     active:z.boolean().optional(),
+    matriculation:z.string().trim().min(3).max(30).optional(),
+    classId:z.string().nullable().optional(),
   }).refine(data=>Object.keys(data).length>0).safeParse(req.body);
   if(!parsed.success)return res.status(400).json({message:'Nenhuma alteração válida foi informada.'});
+  const beforeUpdate=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,role:true,matriculation:true}});
+  if(!beforeUpdate)return res.status(404).json({message:'Usuário não encontrado.'});
+  const nextRole=parsed.data.role??beforeUpdate.role;
+  if(nextRole===Role.STUDENT&&!(parsed.data.matriculation??beforeUpdate.matriculation))return res.status(400).json({message:'Para usar o perfil de aluno, informe a matrícula.'});
+  if(parsed.data.classId&&!await prisma.academicClass.findUnique({where:{id:parsed.data.classId},select:{id:true}}))return res.status(404).json({message:'Turma não encontrada.'});
   if(req.params.id===req.user!.id&&(parsed.data.active===false||(parsed.data.role!==undefined&&parsed.data.role!==Role.ADMIN))) {
     return res.status(400).json({message:'Não é possível desativar ou remover seu próprio perfil de administrador.'});
   }
@@ -427,7 +456,7 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
           mustChangePassword:true,
         }:{}),
       },
-      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true},
+      select:{id:true,name:true,email:true,role:true,active:true,createdAt:true,mustChangePassword:true,matriculation:true,classId:true},
     });
     res.json(updated);
   } catch(error) {
@@ -473,8 +502,9 @@ app.patch('/api/courses/:id', auth, requirePermission(PermissionKey.MANAGE_COURS
   }
 });
 app.delete('/api/courses/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const course=await prisma.course.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}}}});
+  const course=await prisma.course.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}},_count:{select:{classes:true}}}});
   if(!course)return res.status(404).json({message:'Curso não encontrado.'});
+  if(course._count.classes)return res.status(409).json({message:'Este curso possui turmas vinculadas e não pode ser excluído.'});
   if(course.subjects.some(s=>s._count.contents>0||s._count.assessments>0)){
     return res.status(409).json({message:'Este curso possui materiais ou avaliações vinculados e não pode ser excluído.'});
   }
@@ -505,8 +535,9 @@ app.patch('/api/periods/:id', auth, requirePermission(PermissionKey.MANAGE_COURS
   }
 });
 app.delete('/api/periods/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const period=await prisma.period.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}}}});
+  const period=await prisma.period.findUnique({where:{id:req.params.id},include:{subjects:{include:{_count:{select:{contents:true,assessments:true}}}},_count:{select:{classes:true}}}});
   if(!period)return res.status(404).json({message:'Período não encontrado.'});
+  if(period._count.classes)return res.status(409).json({message:'Este período possui turmas vinculadas e não pode ser removido.'});
   if(period.subjects.some(s=>s._count.contents>0||s._count.assessments>0)){
     return res.status(409).json({message:'Este período possui disciplinas com materiais ou avaliações vinculados.'});
   }
@@ -539,13 +570,70 @@ app.patch('/api/subjects/:id', auth, requirePermission(PermissionKey.MANAGE_COUR
   }
 });
 app.delete('/api/subjects/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
-  const subject=await prisma.subject.findUnique({where:{id:req.params.id},include:{_count:{select:{contents:true,assessments:true}}}});
+  const subject=await prisma.subject.findUnique({where:{id:req.params.id},include:{_count:{select:{contents:true,assessments:true,classes:true}}}});
   if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
+  if(subject._count.classes>0)return res.status(409).json({message:'Esta disciplina pertence a uma ou mais turmas e não pode ser removida.'});
   if(subject._count.contents>0||subject._count.assessments>0){
     return res.status(409).json({message:'Esta disciplina possui materiais ou avaliações vinculados e não pode ser excluída.'});
   }
   await prisma.subject.delete({where:{id:subject.id}});
   res.json({deleted:true,message:'Disciplina removida.'});
+});
+
+app.get('/api/classes', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (_req,res) => {
+  const classes=await prisma.academicClass.findMany({
+    include:{course:true,period:true,subjects:{include:{subject:true}},_count:{select:{students:true,assessments:true}}},
+    orderBy:[{course:{name:'asc'}},{period:{label:'asc'}},{name:'asc'}],
+  });
+  res.json(classes);
+});
+app.post('/api/classes', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(100),courseId:z.string(),periodId:z.string(),subjectIds:z.array(z.string()).min(2).max(20)}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe nome, curso, período e pelo menos duas disciplinas para a turma.'});
+  const uniqueSubjectIds=[...new Set(p.data.subjectIds)];
+  if(uniqueSubjectIds.length<2)return res.status(400).json({message:'Selecione pelo menos duas disciplinas diferentes.'});
+  const period=await prisma.period.findUnique({where:{id:p.data.periodId},select:{id:true,courseId:true}});
+  if(!period||period.courseId!==p.data.courseId)return res.status(400).json({message:'O período escolhido não pertence ao curso informado.'});
+  const subjects=await prisma.subject.findMany({where:{id:{in:uniqueSubjectIds},courseId:p.data.courseId,periodId:p.data.periodId},select:{id:true}});
+  if(subjects.length!==uniqueSubjectIds.length)return res.status(400).json({message:'As disciplinas precisam pertencer ao curso e período da turma.'});
+  try{
+    const item=await prisma.academicClass.create({data:{name:p.data.name,courseId:p.data.courseId,periodId:p.data.periodId,subjects:{create:uniqueSubjectIds.map(subjectId=>({subjectId}))}},include:{course:true,period:true,subjects:{include:{subject:true}},_count:{select:{students:true,assessments:true}}}});
+    res.status(201).json(item);
+  }catch(error){if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma turma com esse nome neste curso e período.'});throw error;}
+});
+app.delete('/api/classes/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const item=await prisma.academicClass.findUnique({where:{id:req.params.id},include:{_count:{select:{students:true,assessments:true}}}});
+  if(!item)return res.status(404).json({message:'Turma não encontrada.'});
+  if(item._count.students||item._count.assessments)return res.status(409).json({message:'A turma possui alunos ou avaliações vinculados e não pode ser removida.'});
+  await prisma.academicClass.delete({where:{id:item.id}});
+  res.json({deleted:true,message:'Turma removida.'});
+});
+app.get('/api/students', auth, requireAnyPermission(PermissionKey.MANAGE_COURSES,PermissionKey.UPLOAD_SCANS,PermissionKey.VIEW_SUBMISSIONS), async (_req,res) => {
+  const students=await prisma.user.findMany({where:{role:Role.STUDENT,active:true,matriculation:{not:null}},select:{id:true,name:true,email:true,matriculation:true,classId:true,academicClass:{select:{id:true,name:true,course:{select:{name:true}},period:{select:{label:true}}}}},orderBy:{name:'asc'}});
+  res.json(students);
+});
+app.post('/api/students', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120),email:z.string().trim().email().max(254),password:z.string().min(1).max(100),matriculation:z.string().trim().min(3).max(30),classId:z.string()}).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe nome, e-mail, senha inicial, matrícula e turma.'});
+  const policy=validatePassword(p.data.password);if(!policy.ok)return res.status(400).json({message:policy.message});
+  const academicClass=await prisma.academicClass.findUnique({where:{id:p.data.classId},select:{id:true}});if(!academicClass)return res.status(404).json({message:'Turma não encontrada.'});
+  try{
+    const student=await prisma.user.create({data:{name:p.data.name,email:p.data.email.toLowerCase(),passwordHash:await bcrypt.hash(p.data.password,12),role:Role.STUDENT,matriculation:p.data.matriculation,classId:p.data.classId,mustChangePassword:true},select:{id:true,name:true,email:true,matriculation:true,classId:true,active:true,academicClass:{select:{id:true,name:true}}}});
+    res.status(201).json(student);
+  }catch(error){if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma conta com esse e-mail ou número de matrícula.'});throw error;}
+});
+app.patch('/api/students/:id', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const p=z.object({name:z.string().trim().min(2).max(120).optional(),email:z.string().trim().email().max(254).optional(),matriculation:z.string().trim().min(3).max(30).optional(),classId:z.string().optional(),active:z.boolean().optional()}).refine(data=>Object.keys(data).length>0).safeParse(req.body);
+  if(!p.success)return res.status(400).json({message:'Informe pelo menos uma alteração válida.'});
+  const existing=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,role:true}});if(!existing||existing.role!==Role.STUDENT)return res.status(404).json({message:'Aluno não encontrado.'});
+  if(p.data.classId&&!await prisma.academicClass.findUnique({where:{id:p.data.classId},select:{id:true}}))return res.status(404).json({message:'Turma não encontrada.'});
+  try{res.json(await prisma.user.update({where:{id:existing.id},data:{...p.data,...(p.data.email?{email:p.data.email.toLowerCase()}:{})},select:{id:true,name:true,email:true,matriculation:true,classId:true,active:true,academicClass:{select:{id:true,name:true}}}}));}
+  catch(error){if((error as {code?:string}).code==='P2002')return res.status(409).json({message:'Já existe uma conta com esse e-mail ou número de matrícula.'});throw error;}
+});
+app.delete('/api/students/:id', auth, forbidDuringImpersonation, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
+  const student=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,role:true}});if(!student||student.role!==Role.STUDENT)return res.status(404).json({message:'Aluno não encontrado.'});
+  await prisma.user.update({where:{id:student.id},data:{active:false,tokenVersion:{increment:1}}});
+  res.json({deleted:false,deactivated:true,message:'Acesso do aluno desativado; histórico acadêmico preservado.'});
 });
 app.post('/api/courses/import-csv', auth, requirePermission(PermissionKey.MANAGE_COURSES), async (req,res) => {
   const p=z.object({csv:z.string().trim().min(3).max(500_000)}).safeParse(req.body);
@@ -572,13 +660,21 @@ app.post('/api/courses/import-csv', auth, requirePermission(PermissionKey.MANAGE
   res.status(201).json({importedRows:rows.length,message:`${rows.length} disciplina(s) processada(s) com sucesso.`});
 });
 app.get('/api/contents', auth, requirePermission(PermissionKey.VIEW_MATERIALS), async (req:AuthRequest,res) => {
-  const items=await prisma.content.findMany({where:req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{},include:{subject:{include:{course:true,period:true}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
+  const where:Prisma.ContentWhereInput={};
+  if(req.user!.role===Role.PROFESSOR)where.professorId=req.user!.id;
+  if(req.user!.role===Role.STUDENT){
+    const student=await prisma.user.findUnique({where:{id:req.user!.id},select:{classId:true}});
+    const classSubjects=student?.classId?await prisma.classSubject.findMany({where:{classId:student.classId},select:{subjectId:true}}):[];
+    where.subjectId={in:classSubjects.map(link=>link.subjectId)};
+  }
+  const items=await prisma.content.findMany({where,include:{subject:{include:{course:true,period:true}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}});
   res.json(items.map(({filePath,...item})=>({...item,hasFile:Boolean(filePath)})));
 });
 app.get('/api/contents/:id/file',auth,requirePermission(PermissionKey.VIEW_MATERIALS),async(req:AuthRequest,res)=>{
   const item=await prisma.content.findUnique({where:{id:req.params.id}});
   if(!item?.filePath)return res.status(404).json({message:'Este material não tem arquivo disponível.'});
   if(req.user!.role===Role.PROFESSOR&&item.professorId!==req.user!.id)return res.status(403).json({message:'Acesso negado.'});
+  if(req.user!.role===Role.STUDENT){const enrollment=await prisma.user.findUnique({where:{id:req.user!.id},select:{classId:true}});const allowed=enrollment?.classId?await prisma.classSubject.findFirst({where:{classId:enrollment.classId,subjectId:item.subjectId},select:{classId:true}}):null;if(!allowed)return res.status(403).json({message:'Este material não pertence à sua turma.'});}
   const safeFile=resolveUploadPath(item.filePath);
   if(!safeFile)return res.status(404).json({message:'Arquivo do material não encontrado.'});
   const rawName=path.basename(item.fileName||'material').replace(/[\r\n]/g,' ');
@@ -609,7 +705,7 @@ app.post('/api/contents', auth, requirePermission(PermissionKey.MANAGE_MATERIALS
 });
 app.get('/api/assessments', auth, requirePermission(PermissionKey.VIEW_ASSESSMENTS), async (req:AuthRequest,res) => {
   const [items,canSeeAnswerKey]=await Promise.all([
-    prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}}),
+    prisma.assessment.findMany({include:{subject:{include:{course:true,period:true}},academicClass:{select:{id:true,name:true}},questions:{include:{options:true},orderBy:{position:'asc'}},professor:{select:{name:true}}},orderBy:{createdAt:'desc'}}),
     userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
   ]);
   res.json(serializeMoney(items.map(item=>({...item,questions:item.questions.map(question=>sanitizeQuestion(question,canSeeAnswerKey))}))));
@@ -624,6 +720,7 @@ app.delete('/api/assessments/:id',auth,forbidDuringImpersonation,allow(Role.ADMI
 const assessmentPayloadSchema = z.object({
   title: z.string().trim().min(3),
   subjectId: z.string(),
+  classId: z.string().optional(),
   semester: z.string().trim().min(1),
   year: z.coerce.number().int(),
   status: z.enum([AssessmentStatus.DRAFT, AssessmentStatus.PENDING_REVIEW]).default(AssessmentStatus.PENDING_REVIEW),
@@ -641,6 +738,7 @@ app.post('/api/assessments', auth, requirePermission(PermissionKey.CREATE_ASSESS
   const p=assessmentPayloadSchema.safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Revise os dados e inclua pelo menos uma questão.'});
   const {questions,status,...data}=p.data;
+  if(data.classId){const group=await prisma.academicClass.findUnique({where:{id:data.classId},include:{subjects:{select:{subjectId:true}}}});if(!group)return res.status(404).json({message:'Turma não encontrada.'});if(!group.subjects.some(item=>item.subjectId===data.subjectId))return res.status(400).json({message:'A disciplina selecionada não pertence à turma.'});}
   const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},select:{id:true}});
   const assessment=await prisma.assessment.create({data:{...data,professorId:req.user!.id,status,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((q,position)=>({statement:q.statement,type:q.type,points:q.points,position,answerKey:q.answerKey,rubric:q.rubric,options:{create:(q.options||[]).map((option,index)=>({...option,label:String.fromCharCode(65+index)}))}}))}},include:{questions:{include:{options:true},orderBy:{position:'asc'}},subject:true,sourceContents:{select:{id:true,title:true}}}});
   res.status(201).json(serializeMoney(assessment));
@@ -660,6 +758,7 @@ app.put('/api/assessments/:id', auth, requirePermission(PermissionKey.CREATE_ASS
   }
   const subjectExists=await prisma.subject.findUnique({where:{id:p.data.subjectId},select:{id:true}});
   if(!subjectExists)return res.status(404).json({message:'Disciplina não encontrada.'});
+  if(p.data.classId){const group=await prisma.academicClass.findUnique({where:{id:p.data.classId},include:{subjects:{select:{subjectId:true}}}});if(!group)return res.status(404).json({message:'Turma não encontrada.'});if(!group.subjects.some(item=>item.subjectId===p.data.subjectId))return res.status(400).json({message:'A disciplina selecionada não pertence à turma.'});}
   const {questions,status,...data}=p.data;
   const sources=await prisma.content.findMany({where:{subjectId:data.subjectId,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:existing.professorId}:{})},select:{id:true}});
   const updated=await prisma.$transaction(async tx=>{
@@ -702,18 +801,19 @@ app.post('/api/assessments/import',auth,requirePermission(PermissionKey.CREATE_A
   }
 });
 app.post('/api/assessments/generate', auth, requirePermission(PermissionKey.CREATE_ASSESSMENTS), requirePermission(PermissionKey.USE_AI), async (req:AuthRequest,res) => {
-  const p=z.object({title:z.string().trim().min(3).max(150),subjectId:z.string(),semester:z.string().min(1).max(20),year:z.number().int().min(2000).max(2200),objectiveCount:z.number().int().min(0).max(30),essayCount:z.number().int().min(0).max(30)}).refine(value=>value.objectiveCount+value.essayCount>0&&value.objectiveCount+value.essayCount<=30).safeParse(req.body);
+  const p=z.object({title:z.string().trim().min(3).max(150),subjectId:z.string(),classId:z.string().optional(),semester:z.string().min(1).max(20),year:z.number().int().min(2000).max(2200),objectiveCount:z.number().int().min(0).max(30),essayCount:z.number().int().min(0).max(30)}).refine(value=>value.objectiveCount+value.essayCount>0&&value.objectiveCount+value.essayCount<=30).safeParse(req.body);
   if(!p.success)return res.status(400).json({message:'Informe título, disciplina, semestre, ano e uma quantidade válida de questões (1 a 30).'});
   const provider=config.aiProvider;if(provider==='none')return res.status(503).json({message:'Geração automática desativada. Nenhum material é enviado externamente enquanto AI_PROVIDER=none.'});
   if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado. Opções nesta versão: none ou openai.'});
   const apiKey=config.openAiApiKey;const model=config.aiModel;if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL em server/.env para habilitar geração externa.'});
   const subject=await prisma.subject.findUnique({where:{id:p.data.subjectId},include:{course:true,period:true}});if(!subject)return res.status(404).json({message:'Disciplina não encontrada.'});
+  if(p.data.classId){const group=await prisma.academicClass.findUnique({where:{id:p.data.classId},include:{subjects:{select:{subjectId:true}}}});if(!group)return res.status(404).json({message:'Turma não encontrada.'});if(!group.subjects.some(item=>item.subjectId===subject.id))return res.status(400).json({message:'A disciplina selecionada não pertence à turma.'});}
   const sourceRecords=await prisma.content.findMany({where:{subjectId:subject.id,extractedText:{not:null},...(req.user!.role===Role.PROFESSOR?{professorId:req.user!.id}:{})},orderBy:{createdAt:'desc'},take:20,select:{id:true,title:true,extractedText:true}});
   if(!sourceRecords.length)return res.status(400).json({message:'Cadastre materiais com texto extraído para esta disciplina antes de gerar uma avaliação.'});
   let remaining=120_000;const sources=sourceRecords.map(source=>{const text=(source.extractedText||'').slice(0,remaining);remaining-=text.length;return {id:source.id,title:source.title,text};}).filter(source=>source.text.length>0);
   try{
     const questions=await generateQuestionsFromMaterials({model,apiKey,title:p.data.title,semester:p.data.semester,course:subject.course.name,subject:subject.name,objectiveCount:p.data.objectiveCount,essayCount:p.data.essayCount,sources});
-    const assessment=await prisma.assessment.create({data:{title:p.data.title,subjectId:subject.id,semester:p.data.semester,year:p.data.year,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,generationProvider:provider,generationModel:model,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((question,position)=>({statement:question.statement,type:question.type,points:question.points,position,answerKey:question.answerKey||undefined,rubric:question.rubric||undefined,options:{create:question.options}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
+    const assessment=await prisma.assessment.create({data:{title:p.data.title,subjectId:subject.id,classId:p.data.classId,semester:p.data.semester,year:p.data.year,professorId:req.user!.id,status:AssessmentStatus.PENDING_REVIEW,generationProvider:provider,generationModel:model,sourceContents:{connect:sources.map(source=>({id:source.id}))},questions:{create:questions.map((question,position)=>({statement:question.statement,type:question.type,points:question.points,position,answerKey:question.answerKey||undefined,rubric:question.rubric||undefined,options:{create:question.options}}))}},include:{questions:{include:{options:true}},subject:true,sourceContents:{select:{id:true,title:true}}}});
     return res.status(201).json(serializeMoney(assessment));
   }catch(error){console.error('Falha na geração assistida:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível gerar a avaliação. Revise o material ou a configuração do provedor.'});}
 });
@@ -748,11 +848,11 @@ app.patch('/api/assessments/:id/status', auth, async (req:AuthRequest,res) => {
   }));
 });
 app.get('/api/assessments/:id/download',auth,requirePermission(PermissionKey.DOWNLOAD_ASSESSMENTS),async(req:AuthRequest,res)=>{
-  const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{subject:{include:{course:true,period:true}},questions:{include:{options:true},orderBy:{position:'asc'}}}});
+  const item=await prisma.assessment.findUnique({where:{id:req.params.id},include:{subject:{include:{course:true,period:true}},academicClass:true,questions:{include:{options:true},orderBy:{position:'asc'}}}});
   if(!item)return res.status(404).json({message:'Avaliação não encontrada.'});
   if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.APPROVED,AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(item.status))return res.status(403).json({message:'A prova só fica disponível ao apoio após aprovação.'});
   res.setHeader('Content-Type','application/pdf');res.setHeader('Content-Disposition',`attachment; filename="avaliacao-${item.id}.pdf"`);
-  const doc=new PDFDocument({margin:48});doc.pipe(res);doc.fontSize(18).text('UNIVC · PIAA',{align:'center'}).moveDown();doc.fontSize(16).text(item.title,{align:'center'});doc.moveDown();doc.fontSize(10).text(`Curso: ${item.subject.course.name}  |  Período: ${item.subject.period.label}  |  Disciplina: ${item.subject.name}`);doc.text(`Semestre: ${item.semester}/${item.year}`);doc.moveDown();
+  const doc=new PDFDocument({margin:48});doc.pipe(res);doc.fontSize(18).text('UNIVC · PIAA',{align:'center'}).moveDown();doc.fontSize(16).text(item.title,{align:'center'});doc.moveDown();doc.fontSize(10).text(`Curso: ${item.subject.course.name}  |  Período: ${item.subject.period.label}  |  Turma: ${item.academicClass?.name||'—'}  |  Disciplina: ${item.subject.name}`);doc.text(`Semestre: ${item.semester}/${item.year}`);doc.moveDown();
   item.questions.forEach((q,i)=>{doc.fontSize(12).text(`${i+1}. (${q.points} pontos) ${q.statement}`,{continued:false});if(q.type==='OBJECTIVE')q.options.forEach((o,j)=>doc.fontSize(10).text(`   ${o.label||String.fromCharCode(65+j)}) ${o.text}`));else doc.fontSize(10).text('\n________________________________________________________________________________\n\n________________________________________________________________________________\n\n________________________________________________________________________________');doc.moveDown();});doc.end();
 });
 app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionKey.UPLOAD_SCANS), scanUpload.single('file') as unknown as express.RequestHandler, async (req:AuthRequest,res) => {
@@ -766,6 +866,8 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
   const exam=await prisma.assessment.findUnique({where:{id:req.params.id},include:{questions:{include:{options:true},orderBy:{position:'asc'}}}});
   if(!exam){await unlinkQuietly(req.file.path);return res.status(404).json({message:'Avaliação não encontrada.'});}
   if(req.user!.role===Role.APOIO&&!new Set<string>([AssessmentStatus.SENT_TO_SUPPORT,AssessmentStatus.COMPLETED]).has(exam.status)){await unlinkQuietly(req.file.path);return res.status(403).json({message:'A prova precisa estar encaminhada ao apoio.'});}
+  const enrolledStudent=await prisma.user.findFirst({where:{role:Role.STUDENT,active:true,matriculation:p.data.studentCode,...(exam.classId?{classId:exam.classId}:{})},select:{id:true,name:true}});
+  if(!enrolledStudent){await unlinkQuietly(req.file.path);return res.status(400).json({message:exam.classId?'Selecione um aluno matriculado nesta turma.':'Selecione um aluno cadastrado no sistema.'});}
   const existingSubmission=await prisma.submission.findUnique({where:{assessmentId_studentCode:{assessmentId:req.params.id,studentCode:p.data.studentCode}}});
   if(existingSubmission&&!p.data.replaceExisting){
     await unlinkQuietly(req.file.path);
@@ -788,7 +890,7 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
       return tx.submission.create({
         data:{
           studentCode:p.data.studentCode,
-          studentName:p.data.studentName||undefined,
+          studentName:enrolledStudent.name,
           filePath:req.file!.filename,
           fileName:req.file!.originalname,
           mimeType:req.file!.mimetype,
@@ -828,6 +930,13 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
     throw error;
   }
 });
+app.get('/api/student/results',auth,allow(Role.STUDENT),requirePermission(PermissionKey.VIEW_RESULTS),async(req:AuthRequest,res)=>{
+  const student=await prisma.user.findUnique({where:{id:req.user!.id},select:{matriculation:true}});
+  if(!student?.matriculation)return res.json([]);
+  const submissions=await prisma.submission.findMany({where:{studentCode:student.matriculation,status:'GRADED'},include:{assessment:{include:{subject:{select:{name:true}},questions:{select:{id:true,position:true,statement:true,points:true}}}},answers:{select:{questionId:true,awardedScore:true}}},orderBy:{createdAt:'desc'}});
+  res.json(serializeMoney(submissions.map(sub=>({id:sub.id,title:sub.assessment.title,subject:sub.assessment.subject.name,semester:sub.assessment.semester,year:sub.assessment.year,totalScore:sub.totalScore,questions:sub.assessment.questions.sort((a,b)=>a.position-b.position).map(question=>({id:question.id,position:question.position,statement:question.statement,points:question.points,score:sub.answers.find(answer=>answer.questionId===question.id)?.awardedScore??null}))}))));
+});
+
 app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIONS), async (req:AuthRequest,res) => {
   const [items,canSeeAnswerKey]=await Promise.all([
     prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}},gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}},orderBy:{createdAt:'desc'}}),

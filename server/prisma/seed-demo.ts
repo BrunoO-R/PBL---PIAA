@@ -74,6 +74,42 @@ async function main(){
   if(!professor||professor.role!==Role.PROFESSOR)throw new Error('Conta TesteProfessor não encontrada.');
   if(!subject)throw new Error('Cadastre ao menos um curso, período e disciplina antes dos dados de demonstração.');
 
+  const secondSubject=await prisma.subject.upsert({
+    where:{name_courseId_periodId:{name:'Lógica de Programação',courseId:subject.courseId,periodId:subject.periodId}},
+    update:{},
+    create:{name:'Lógica de Programação',courseId:subject.courseId,periodId:subject.periodId},
+  });
+  const demoClasses=[] as {id:string;name:string}[];
+  for(const name of ['Turma A','Turma B','Turma C']){
+    const item=await prisma.academicClass.upsert({
+      where:{name_courseId_periodId:{name,courseId:subject.courseId,periodId:subject.periodId}},
+      update:{},
+      create:{name,courseId:subject.courseId,periodId:subject.periodId},
+    });
+    for(const subjectId of [subject.id,secondSubject.id]){
+      await prisma.classSubject.upsert({where:{classId_subjectId:{classId:item.id,subjectId}},update:{},create:{classId:item.id,subjectId}});
+    }
+    demoClasses.push({id:item.id,name:item.name});
+  }
+  const fictionalStudents=[
+    {name:'Ana Beatriz Moura',matriculation:'2026001001'},
+    {name:'Caio Henrique Lima',matriculation:'2026001002'},
+    {name:'Daniela Souza Costa',matriculation:'2026001003'},
+    {name:'Eduardo Martins Alves',matriculation:'2026001004'},
+    {name:'Fernanda Ribeiro Santos',matriculation:'2026001005'},
+    {name:'Gustavo Oliveira Rocha',matriculation:'2026001006'},
+  ];
+  const demoStudentPassword=process.env.DEMO_STUDENT_PASSWORD||'TesteAluno123';
+  for(const [index,student] of fictionalStudents.entries()){
+    const email=`aluno.${student.matriculation}@piaa.local`;
+    const classId=demoClasses[Math.floor(index/2)].id;
+    await prisma.user.upsert({
+      where:{matriculation:student.matriculation},
+      update:{name:student.name,email,role:Role.STUDENT,classId,active:true},
+      create:{name:student.name,email,passwordHash:await bcrypt.hash(demoStudentPassword,12),role:Role.STUDENT,matriculation:student.matriculation,classId,mustChangePassword:false},
+    });
+  }
+
   const materials=[] as {id:string;title:string}[];let materialCreated=0;
   for(const sample of sampleMaterials){
     let item=await prisma.content.findFirst({where:{title:sample.title,professorId:professor.id}});
@@ -105,9 +141,9 @@ async function main(){
       {statement:'Explique a diferença entre limite do sistema e ambiente.',type:QuestionType.ESSAY,points:5,answerKey:null,rubric:'Identificar o limite como o recorte do que pertence ao sistema e o ambiente como fatores externos que interagem com ele.',options:[]},
     ]},
   ];
-  for(const sample of assessmentSamples){
+  for(const [sampleIndex,sample] of assessmentSamples.entries()){
     const exists=await prisma.assessment.findFirst({where:{title:sample.title,professorId:professor.id}});if(exists)continue;
-    await prisma.assessment.create({data:{title:sample.title,semester,year,status:sample.status,subjectId:subject.id,professorId:professor.id,sourceContents:{connect:materials.map(material=>({id:material.id}))},questions:{create:sample.questions.map((question,position)=>({...question,position,options:{create:question.options}}))}}});assessmentsCreated++;
+    await prisma.assessment.create({data:{title:sample.title,semester,year,status:sample.status,subjectId:subject.id,classId:demoClasses[sampleIndex%demoClasses.length].id,professorId:professor.id,sourceContents:{connect:materials.map(material=>({id:material.id}))},questions:{create:sample.questions.map((question,position)=>({...question,position,options:{create:question.options}}))}}});assessmentsCreated++;
   }
   let sampleSubmissionCreated=0;
   const demoAssessment=await prisma.assessment.findFirst({where:{title:'AVALIAÇÃO TESTE 03 — Prova respondida de demonstração',professorId:professor.id},include:{questions:{include:{options:true},orderBy:{position:'asc'}}}});
@@ -135,7 +171,7 @@ async function main(){
       }
     }
   }
-  console.log(JSON.stringify({course:subject.course.name,period:subject.period.label,subject:subject.name,materialsCreated:materialCreated,materialsTotal:materials.length,assessmentsCreated,assessmentsTotal:assessmentSamples.length,sampleSubmissionCreated,semester,year}));
+  console.log(JSON.stringify({course:subject.course.name,period:subject.period.label,subject:subject.name,classesCreated:demoClasses.length,fictionalStudentsCreated:fictionalStudents.length,subjectsPerClass:2,materialsCreated:materialCreated,materialsTotal:materials.length,assessmentsCreated,assessmentsTotal:assessmentSamples.length,sampleSubmissionCreated,semester,year}));
 }
 
 main().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>prisma.$disconnect());

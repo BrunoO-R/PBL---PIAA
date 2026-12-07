@@ -1,315 +1,66 @@
-import { useState } from 'react';
-import { BookOpen, FileSpreadsheet, FolderTree, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { BookOpen, CalendarDays, ChevronRight, FileSpreadsheet, FolderTree, GraduationCap, Layers3, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
 
-export type AcademicSubject = {
-  id: string;
-  name: string;
-  courseId: string;
-  periodId: string;
-  _count?: { contents: number; assessments: number };
-};
-
-export type AcademicPeriod = {
-  id: string;
-  label: string;
-  courseId: string;
-};
-
-export type AcademicCourse = {
-  id: string;
-  name: string;
-  periods: AcademicPeriod[];
-  subjects: AcademicSubject[];
-};
+export type AcademicSubject = { id:string; name:string; courseId:string; periodId:string; _count?:{contents:number;assessments:number} };
+export type AcademicPeriod = { id:string; label:string; courseId:string };
+export type AcademicCourse = { id:string; name:string; periods:AcademicPeriod[]; subjects:AcademicSubject[] };
 
 type AcademicStructurePageProps = {
-  courses: AcademicCourse[];
-  loading: boolean;
-  onCreateCourse: (name: string) => Promise<void>;
-  onRenameCourse: (id: string, name: string) => Promise<void>;
-  onDeleteCourse: (course: AcademicCourse) => Promise<void>;
-  onCreatePeriod: (courseId: string, label: string) => Promise<void>;
-  onRenamePeriod: (id: string, label: string) => Promise<void>;
-  onDeletePeriod: (period: AcademicPeriod) => Promise<void>;
-  onCreateSubject: (courseId: string, periodId: string, name: string) => Promise<void>;
-  onRenameSubject: (id: string, name: string) => Promise<void>;
-  onDeleteSubject: (subject: AcademicSubject) => Promise<void>;
-  onImportCsv: (csvText: string) => Promise<void>;
+  courses:AcademicCourse[]; loading:boolean;
+  onCreateCourse:(name:string)=>Promise<void>; onRenameCourse:(id:string,name:string)=>Promise<void>; onDeleteCourse:(course:AcademicCourse)=>Promise<void>;
+  onCreatePeriod:(courseId:string,label:string)=>Promise<void>; onRenamePeriod:(id:string,label:string)=>Promise<void>; onDeletePeriod:(period:AcademicPeriod)=>Promise<void>;
+  onCreateSubject:(courseId:string,periodId:string,name:string)=>Promise<void>; onRenameSubject:(id:string,name:string)=>Promise<void>; onDeleteSubject:(subject:AcademicSubject)=>Promise<void>;
+  onImportCsv:(csvText:string)=>Promise<void>;
 };
 
-export default function AcademicStructurePage({
-  courses,
-  loading,
-  onCreateCourse,
-  onRenameCourse,
-  onDeleteCourse,
-  onCreatePeriod,
-  onRenamePeriod,
-  onDeletePeriod,
-  onCreateSubject,
-  onRenameSubject,
-  onDeleteSubject,
-  onImportCsv,
-}: AcademicStructurePageProps) {
-  const [newCourseName, setNewCourseName] = useState('');
-  const [periodDrafts, setPeriodDrafts] = useState<Record<string, string>>({});
-  const [subjectDrafts, setSubjectDrafts] = useState<Record<string, string>>({});
-  const [editing, setEditing] = useState<{ kind: 'course' | 'period' | 'subject'; id: string; value: string } | null>(null);
-  const [showCsv, setShowCsv] = useState(false);
-  const [csvText, setCsvText] = useState('curso;periodo;disciplina\n');
+export default function AcademicStructurePage({courses,loading,onCreateCourse,onRenameCourse,onDeleteCourse,onCreatePeriod,onRenamePeriod,onDeletePeriod,onCreateSubject,onRenameSubject,onDeleteSubject,onImportCsv}:AcademicStructurePageProps){
+  const [selectedCourseId,setSelectedCourseId]=useState('');
+  const [selectedPeriodId,setSelectedPeriodId]=useState('');
+  const [courseSearch,setCourseSearch]=useState('');
+  const [newCourseName,setNewCourseName]=useState('');
+  const [newPeriodLabel,setNewPeriodLabel]=useState('');
+  const [newSubjectName,setNewSubjectName]=useState('');
+  const [editing,setEditing]=useState<{kind:'course'|'period'|'subject';id:string;value:string}|null>(null);
+  const [showCsv,setShowCsv]=useState(false);
+  const [csvText,setCsvText]=useState('curso;periodo;disciplina\n');
+  const [courseFormOpen,setCourseFormOpen]=useState(false);
+  const [periodFormOpen,setPeriodFormOpen]=useState(false);
 
-  async function submitNewCourse(event: React.FormEvent) {
-    event.preventDefault();
-    if (!newCourseName.trim()) return;
-    await onCreateCourse(newCourseName.trim());
-    setNewCourseName('');
-  }
+  useEffect(()=>{if(!courses.some(course=>course.id===selectedCourseId))setSelectedCourseId(courses[0]?.id||'');},[courses,selectedCourseId]);
+  const selectedCourse=courses.find(course=>course.id===selectedCourseId)||null;
+  useEffect(()=>{if(!selectedCourse?.periods.some(period=>period.id===selectedPeriodId))setSelectedPeriodId(selectedCourse?.periods[0]?.id||'');},[selectedCourse,selectedPeriodId]);
+  const visibleCourses=useMemo(()=>courses.filter(course=>course.name.toLocaleLowerCase('pt-BR').includes(courseSearch.toLocaleLowerCase('pt-BR'))),[courses,courseSearch]);
+  const selectedPeriod=selectedCourse?.periods.find(period=>period.id===selectedPeriodId)||null;
+  const periodSubjects=selectedCourse?.subjects.filter(subject=>subject.periodId===selectedPeriodId)||[];
 
-  async function submitEdit(event: React.FormEvent) {
-    event.preventDefault();
-    if (!editing || !editing.value.trim()) return;
-    if (editing.kind === 'course') await onRenameCourse(editing.id, editing.value.trim());
-    else if (editing.kind === 'period') await onRenamePeriod(editing.id, editing.value.trim());
-    else await onRenameSubject(editing.id, editing.value.trim());
-    setEditing(null);
-  }
+  async function submitCourse(event:React.FormEvent){event.preventDefault();const name=newCourseName.trim();if(!name)return;await onCreateCourse(name);setNewCourseName('');setCourseFormOpen(false);}
+  async function submitPeriod(event:React.FormEvent){event.preventDefault();if(!selectedCourse)return;const label=newPeriodLabel.trim();if(!label)return;await onCreatePeriod(selectedCourse.id,label);setNewPeriodLabel('');setPeriodFormOpen(false);}
+  async function submitSubject(event:React.FormEvent){event.preventDefault();if(!selectedCourse||!selectedPeriod)return;const name=newSubjectName.trim();if(!name)return;await onCreateSubject(selectedCourse.id,selectedPeriod.id,name);setNewSubjectName('');}
+  async function submitEdit(event:React.FormEvent){event.preventDefault();if(!editing?.value.trim())return;const value=editing.value.trim();if(editing.kind==='course')await onRenameCourse(editing.id,value);else if(editing.kind==='period')await onRenamePeriod(editing.id,value);else await onRenameSubject(editing.id,value);setEditing(null);}
 
-  return (
-    <div className="structure-layout">
-      <section className="panel">
-        <div className="panel-head">
-          <div>
-            <h2>Estrutura acadêmica</h2>
-            <p>Gerencie a árvore de cursos, períodos e disciplinas ou importe a matriz curricular via CSV.</p>
-          </div>
-          <button type="button" className="secondary" onClick={() => setShowCsv(v => !v)}>
-            <FileSpreadsheet size={15} /> {showCsv ? 'Ocultar importação CSV' : 'Importar CSV'}
-          </button>
-        </div>
+  return <div className="academic-structure-page">
+    <header className="academic-structure-header"><div><span className="eyebrow">ORGANIZAÇÃO ACADÊMICA</span><h1>Cursos e disciplinas</h1><p>Escolha um curso e navegue pelos períodos para organizar as disciplinas.</p></div><button type="button" className={`secondary csv-toggle ${showCsv?'active':''}`} onClick={()=>setShowCsv(value=>!value)}><FileSpreadsheet size={16}/>{showCsv?'Fechar importação':'Importar matriz CSV'}</button></header>
+    {showCsv&&<section className="panel structure-csv-panel"><div className="structure-section-title"><span className="structure-icon"><FileSpreadsheet size={18}/></span><div><b>Importar matriz curricular</b><small>Use uma linha por disciplina, no formato curso;período;disciplina.</small></div></div><form className="form-stack" onSubmit={async event=>{event.preventDefault();await onImportCsv(csvText);setShowCsv(false);}}><label>Conteúdo CSV<textarea value={csvText} onChange={event=>setCsvText(event.target.value)} rows={4} placeholder={'Análise e Desenvolvimento de Sistemas;2º período;Banco de Dados I'} required/></label><div className="csv-import-actions"><label className="secondary csv-file-label"><Upload size={14}/>Selecionar arquivo CSV<input type="file" accept=".csv,text/csv,text/plain" hidden onChange={async event=>{const file=event.target.files?.[0];if(file)setCsvText(await file.text());}}/></label><button className="primary" disabled={loading}><Upload size={14}/> Importar cursos e disciplinas</button></div></form></section>}
 
-        <form className="inline-add-form" onSubmit={submitNewCourse}>
-          <input
-            value={newCourseName}
-            onChange={e => setNewCourseName(e.target.value)}
-            placeholder="Nome do novo curso (ex.: Engenharia de Software)"
-            minLength={2}
-            required
-          />
-          <button className="primary" disabled={loading}>
-            <Plus size={16} /> Criar curso
-          </button>
-        </form>
+    <div className="academic-structure-workspace">
+      <aside className="panel academic-course-sidebar"><div className="academic-sidebar-heading"><div><span className="eyebrow">ETAPA 1</span><h2>Cursos</h2><small>{courses.length} cadastrado(s)</small></div><button type="button" className="icon-btn add-course-icon" aria-label="Adicionar curso" onClick={()=>setCourseFormOpen(open=>!open)}><Plus size={18}/></button></div>
+        <label className="academic-course-search"><Search size={15}/><input value={courseSearch} onChange={event=>setCourseSearch(event.target.value)} placeholder="Buscar curso..." aria-label="Buscar curso"/></label>
+        {courseFormOpen&&<form className="form-stack academic-add-form" onSubmit={submitCourse}><label>Nome do curso<input autoFocus value={newCourseName} onChange={event=>setNewCourseName(event.target.value)} placeholder="Ex.: Administração" minLength={2} required/></label><div className="form-actions"><button type="button" className="secondary" onClick={()=>setCourseFormOpen(false)}>Cancelar</button><button className="primary" disabled={loading}><Plus size={14}/> Criar curso</button></div></form>}
+        <nav className="academic-course-list" aria-label="Cursos cadastrados">{visibleCourses.length===0?<div className="academic-list-empty">{courses.length?'Nenhum curso corresponde à busca.':'Nenhum curso cadastrado ainda.'}</div>:visibleCourses.map(course=><button type="button" key={course.id} className={`academic-course-option ${selectedCourseId===course.id?'selected':''}`} onClick={()=>{setSelectedCourseId(course.id);setEditing(null);}}><span className="academic-course-mark"><GraduationCap size={17}/></span><span className="academic-course-option-text"><b>{course.name}</b><small>{course.periods.length} períodos · {course.subjects.length} disciplinas</small></span><ChevronRight size={16}/></button>)}</nav>
+      </aside>
 
-        {showCsv && (
-          <form
-            className="form-stack csv-import-box"
-            onSubmit={async e => {
-              e.preventDefault();
-              await onImportCsv(csvText);
-              setShowCsv(false);
-            }}
-          >
-            <label>
-              Matriz curricular em CSV (`curso;periodo;disciplina`)
-              <textarea
-                value={csvText}
-                onChange={e => setCsvText(e.target.value)}
-                rows={5}
-                placeholder="Análise e Desenvolvimento de Sistemas;2º período;Banco de Dados I"
-                required
-              />
-            </label>
-            <div className="csv-import-actions">
-              <label className="secondary csv-file-label">
-                <Upload size={14} /> Carregar arquivo .csv
-                <input
-                  type="file"
-                  accept=".csv,text/csv,text/plain"
-                  hidden
-                  onChange={async e => {
-                    const file = e.target.files?.[0];
-                    if (file) setCsvText(await file.text());
-                  }}
-                />
-              </label>
-              <button className="primary" disabled={loading}>
-                Importar estrutura
-              </button>
-            </div>
-          </form>
-        )}
-      </section>
-
-      {courses.length === 0 ? (
-        <section className="panel">
-          <div className="empty">
-            <FolderTree size={28} />
-            <b>Nenhum curso cadastrado</b>
-            <p>Adicione o primeiro curso acima ou importe um arquivo CSV para montar a grade.</p>
-          </div>
+      <main className="panel academic-course-detail">{selectedCourse?<>
+        <div className="academic-course-detail-heading"><div className="academic-course-title">{editing?.kind==='course'&&editing.id===selectedCourse.id?<form className="inline-add-form" onSubmit={submitEdit}><input autoFocus value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})} required/><button className="primary">Salvar</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Cancelar</button></form>:<><span className="eyebrow">CURSO SELECIONADO</span><h2>{selectedCourse.name}</h2><p>Gerencie os períodos e as disciplinas deste curso.</p></>}</div><div className="assessment-actions"><button type="button" className="mini-action" onClick={()=>setEditing({kind:'course',id:selectedCourse.id,value:selectedCourse.name})}><Pencil size={13}/> Renomear</button><button type="button" className="mini-action danger-action" onClick={()=>void onDeleteCourse(selectedCourse)}><Trash2 size={13}/> Excluir curso</button></div></div>
+        <div className="academic-course-stats"><span><CalendarDays size={15}/><b>{selectedCourse.periods.length}</b> períodos</span><span><BookOpen size={15}/><b>{selectedCourse.subjects.length}</b> disciplinas</span></div>
+        <section className="academic-period-section"><div className="academic-section-heading"><div><span className="eyebrow">ETAPA 2</span><h3>Período</h3><small>Selecione um período para ver suas disciplinas.</small></div><button type="button" className="secondary" onClick={()=>setPeriodFormOpen(open=>!open)}><Plus size={15}/> Novo período</button></div>
+          {periodFormOpen&&<form className="inline-add-form academic-period-form" onSubmit={submitPeriod}><input autoFocus value={newPeriodLabel} onChange={event=>setNewPeriodLabel(event.target.value)} placeholder="Ex.: 1º período" required/><button className="primary" disabled={loading}><Plus size={14}/> Adicionar</button><button type="button" className="secondary" onClick={()=>setPeriodFormOpen(false)}>Cancelar</button></form>}
+          {selectedCourse.periods.length===0?<div className="academic-next-step"><CalendarDays size={20}/><div><b>Este curso ainda não tem períodos</b><p>Crie o primeiro período para começar a cadastrar disciplinas.</p></div><button type="button" className="primary" onClick={()=>setPeriodFormOpen(true)}><Plus size={14}/> Criar período</button></div>:<div className="academic-period-tabs" role="tablist" aria-label="Períodos do curso">{selectedCourse.periods.map(period=>{const count=selectedCourse.subjects.filter(subject=>subject.periodId===period.id).length;return <button type="button" role="tab" aria-selected={selectedPeriodId===period.id} key={period.id} className={`academic-period-tab ${selectedPeriodId===period.id?'active':''}`} onClick={()=>setSelectedPeriodId(period.id)}><span>{period.label}</span><small>{count} {count===1?'disciplina':'disciplinas'}</small></button>;})}</div>}
         </section>
-      ) : (
-        courses.map(course => (
-          <section className="panel course-tree-card" key={course.id}>
-            <div className="course-tree-head">
-              {editing?.kind === 'course' && editing.id === course.id ? (
-                <form className="inline-add-form" onSubmit={submitEdit}>
-                  <input value={editing.value} onChange={e => setEditing({ ...editing, value: e.target.value })} required />
-                  <button className="primary" type="submit">Salvar</button>
-                  <button className="secondary" type="button" onClick={() => setEditing(null)}>Cancelar</button>
-                </form>
-              ) : (
-                <div>
-                  <h3>{course.name}</h3>
-                  <small className="muted">
-                    {course.periods.length} período(s) · {course.subjects.length} disciplina(s)
-                  </small>
-                </div>
-              )}
-              <div className="assessment-actions">
-                <button
-                  type="button"
-                  className="mini-action"
-                  onClick={() => setEditing({ kind: 'course', id: course.id, value: course.name })}
-                >
-                  <Pencil size={13} /> Renomear
-                </button>
-                <button
-                  type="button"
-                  className="mini-action danger-action"
-                  onClick={() => void onDeleteCourse(course)}
-                >
-                  <Trash2 size={13} /> Excluir curso
-                </button>
-              </div>
-            </div>
-
-            <form
-              className="inline-add-form compact"
-              onSubmit={async e => {
-                e.preventDefault();
-                const label = (periodDrafts[course.id] || '').trim();
-                if (!label) return;
-                await onCreatePeriod(course.id, label);
-                setPeriodDrafts({ ...periodDrafts, [course.id]: '' });
-              }}
-            >
-              <input
-                value={periodDrafts[course.id] || ''}
-                onChange={e => setPeriodDrafts({ ...periodDrafts, [course.id]: e.target.value })}
-                placeholder="Novo período neste curso (ex.: 2º período)"
-                required
-              />
-              <button className="secondary" type="submit" disabled={loading}>
-                <Plus size={14} /> Adicionar período
-              </button>
-            </form>
-
-            <div className="period-tree-list">
-              {course.periods.map(period => {
-                const periodSubjects = course.subjects.filter(subject => subject.periodId === period.id);
-                return (
-                  <div className="period-tree-box" key={period.id}>
-                    <div className="period-tree-head">
-                      {editing?.kind === 'period' && editing.id === period.id ? (
-                        <form className="inline-add-form compact" onSubmit={submitEdit}>
-                          <input value={editing.value} onChange={e => setEditing({ ...editing, value: e.target.value })} required />
-                          <button className="primary" type="submit">Salvar</button>
-                          <button className="secondary" type="button" onClick={() => setEditing(null)}>Cancelar</button>
-                        </form>
-                      ) : (
-                        <b>{period.label}</b>
-                      )}
-                      <div className="assessment-actions">
-                        <button
-                          type="button"
-                          className="mini-action"
-                          onClick={() => setEditing({ kind: 'period', id: period.id, value: period.label })}
-                        >
-                          <Pencil size={12} /> Editar
-                        </button>
-                        <button
-                          type="button"
-                          className="mini-action danger-action"
-                          onClick={() => void onDeletePeriod(period)}
-                        >
-                          <Trash2 size={12} /> Remover
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="subject-tree-list">
-                      {periodSubjects.length === 0 ? (
-                        <small className="muted">Nenhuma disciplina cadastrada neste período.</small>
-                      ) : (
-                        periodSubjects.map(subject => (
-                          <div className="subject-tree-row" key={subject.id}>
-                            {editing?.kind === 'subject' && editing.id === subject.id ? (
-                              <form className="inline-add-form compact" onSubmit={submitEdit}>
-                                <input value={editing.value} onChange={e => setEditing({ ...editing, value: e.target.value })} required />
-                                <button className="primary" type="submit">Salvar</button>
-                                <button className="secondary" type="button" onClick={() => setEditing(null)}>Cancelar</button>
-                              </form>
-                            ) : (
-                              <span className="subject-tree-label">
-                                <BookOpen size={14} />
-                                <span>{subject.name}</span>
-                                {subject._count && (
-                                  <small className="muted">
-                                    ({subject._count.contents} mat. · {subject._count.assessments} aval.)
-                                  </small>
-                                )}
-                              </span>
-                            )}
-                            <div className="assessment-actions">
-                              <button
-                                type="button"
-                                className="mini-action"
-                                onClick={() => setEditing({ kind: 'subject', id: subject.id, value: subject.name })}
-                              >
-                                <Pencil size={12} /> Renomear
-                              </button>
-                              <button
-                                type="button"
-                                className="mini-action danger-action"
-                                onClick={() => void onDeleteSubject(subject)}
-                              >
-                                <Trash2 size={12} /> Remover
-                              </button>
-                            </div>
-                          </div>
-                        ))
-                      )}
-                    </div>
-
-                    <form
-                      className="inline-add-form compact"
-                      onSubmit={async e => {
-                        e.preventDefault();
-                        const name = (subjectDrafts[period.id] || '').trim();
-                        if (!name) return;
-                        await onCreateSubject(course.id, period.id, name);
-                        setSubjectDrafts({ ...subjectDrafts, [period.id]: '' });
-                      }}
-                    >
-                      <input
-                        value={subjectDrafts[period.id] || ''}
-                        onChange={e => setSubjectDrafts({ ...subjectDrafts, [period.id]: e.target.value })}
-                        placeholder="Adicionar disciplina neste período..."
-                        minLength={2}
-                        required
-                      />
-                      <button className="secondary" type="submit" disabled={loading}>
-                        <Plus size={14} /> Nova disciplina
-                      </button>
-                    </form>
-                  </div>
-                );
-              })}
-            </div>
-          </section>
-        ))
-      )}
+        {selectedPeriod&&<section className="academic-subject-section"><div className="academic-section-heading academic-subject-heading"><div><span className="eyebrow">ETAPA 3</span><h3>Disciplinas de {selectedPeriod.label}</h3><small>Adicione, renomeie ou remova disciplinas deste período.</small></div><div className="assessment-actions">{editing?.kind==='period'&&editing.id===selectedPeriod.id?<form className="inline-add-form compact" onSubmit={submitEdit}><input autoFocus value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})} required/><button className="primary">Salvar</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Cancelar</button></form>:<><button type="button" className="mini-action" onClick={()=>setEditing({kind:'period',id:selectedPeriod.id,value:selectedPeriod.label})}><Pencil size={12}/> Renomear período</button><button type="button" className="mini-action danger-action" onClick={()=>void onDeletePeriod(selectedPeriod)}><Trash2 size={12}/> Remover</button></>}</div></div>
+          {periodSubjects.length===0?<div className="academic-no-subjects"><Layers3 size={22}/><b>Nenhuma disciplina neste período</b><span>Cadastre a primeira disciplina abaixo.</span></div>:<div className="academic-subject-list">{periodSubjects.map(subject=><article className="academic-subject-item" key={subject.id}>{editing?.kind==='subject'&&editing.id===subject.id?<form className="inline-add-form compact" onSubmit={submitEdit}><input autoFocus value={editing.value} onChange={event=>setEditing({...editing,value:event.target.value})} required/><button className="primary">Salvar</button><button type="button" className="secondary" onClick={()=>setEditing(null)}>Cancelar</button></form>:<><span className="academic-subject-mark"><BookOpen size={16}/></span><div className="academic-subject-info"><b>{subject.name}</b><small>{subject._count?`${subject._count.contents} materiais · ${subject._count.assessments} avaliações`:'Disciplina cadastrada'}</small></div><div className="assessment-actions"><button type="button" className="mini-action" aria-label={`Renomear ${subject.name}`} onClick={()=>setEditing({kind:'subject',id:subject.id,value:subject.name})}><Pencil size={13}/><span>Renomear</span></button><button type="button" className="mini-action danger-action" aria-label={`Remover ${subject.name}`} onClick={()=>void onDeleteSubject(subject)}><Trash2 size={13}/><span>Remover</span></button></div></>}</article>)}</div>}
+          <form className="academic-new-subject" onSubmit={submitSubject}><label>Nova disciplina<input value={newSubjectName} onChange={event=>setNewSubjectName(event.target.value)} placeholder={`Nome da disciplina para ${selectedPeriod.label}`} minLength={2} required/></label><button className="primary" disabled={loading}><Plus size={15}/> Adicionar disciplina</button></form>
+        </section>}
+      </>:<div className="academic-empty-state"><FolderTree size={34}/><h2>{courses.length?'Selecione um curso':'Comece cadastrando um curso'}</h2><p>{courses.length?'Escolha um curso na lista para ver seus períodos e disciplinas.':'Use o botão + na seção Cursos para criar a estrutura acadêmica.'}</p>{!courses.length&&<button type="button" className="primary" onClick={()=>setCourseFormOpen(true)}><Plus size={15}/> Cadastrar primeiro curso</button>}</div>}</main>
     </div>
-  );
+  </div>;
 }

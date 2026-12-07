@@ -5,6 +5,8 @@ export type ManagedAccount = {
   name: string;
   email: string;
   role: 'ADMIN' | 'PROFESSOR' | 'APOIO' | 'COORDENADOR' | 'STUDENT';
+  matriculation?: string | null;
+  classId?: string | null;
   active: boolean;
   createdAt: string;
 };

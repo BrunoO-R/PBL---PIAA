@@ -3,8 +3,9 @@ import { PermissionKey, Role } from '@prisma/client';
 export const PERMISSION_CATALOG: { key: PermissionKey; label: string; description: string }[] = [
   { key: PermissionKey.VIEW_DASHBOARD, label: 'Ver painel', description: 'Consultar indicadores gerais do sistema.' },
   { key: PermissionKey.VIEW_MATERIALS, label: 'Consultar materiais', description: 'Ver materiais, disciplinas e cursos.' },
+  { key: PermissionKey.VIEW_RESULTS, label: 'Consultar resultados de avaliações', description: 'Consultar somente as notas finais do próprio aluno.' },
   { key: PermissionKey.MANAGE_MATERIALS, label: 'Cadastrar materiais', description: 'Enviar materiais acadêmicos para disciplinas.' },
-  { key: PermissionKey.MANAGE_COURSES, label: 'Gerenciar cursos e disciplinas', description: 'Criar cursos e disciplinas na estrutura acadêmica.' },
+  { key: PermissionKey.MANAGE_COURSES, label: 'Gerenciar estrutura acadêmica', description: 'Gerenciar cursos, disciplinas, turmas e cadastro de alunos.' },
   { key: PermissionKey.VIEW_ASSESSMENTS, label: 'Consultar avaliações', description: 'Ver avaliações acadêmicas.' },
   { key: PermissionKey.CREATE_ASSESSMENTS, label: 'Criar avaliações', description: 'Montar avaliações manualmente.' },
   { key: PermissionKey.REVIEW_ASSESSMENTS, label: 'Revisar e aprovar avaliações', description: 'Aprovar avaliações ou devolvê-las ao professor.' },
@@ -20,8 +21,8 @@ export const PERMISSION_CATALOG: { key: PermissionKey; label: string; descriptio
 export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<Role, 'ADMIN'>, PermissionKey[]> = {
   [Role.PROFESSOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.VIEW_ANSWER_KEY,PermissionKey.USE_AI],
   [Role.APOIO]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.UPLOAD_SCANS],
-  [Role.COORDENADOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.VIEW_ANSWER_KEY,PermissionKey.USE_AI],
-  [Role.STUDENT]: [],
+  [Role.COORDENADOR]: [PermissionKey.VIEW_DASHBOARD,PermissionKey.VIEW_MATERIALS,PermissionKey.MANAGE_MATERIALS,PermissionKey.MANAGE_COURSES,PermissionKey.VIEW_ASSESSMENTS,PermissionKey.CREATE_ASSESSMENTS,PermissionKey.REVIEW_ASSESSMENTS,PermissionKey.SEND_TO_SUPPORT,PermissionKey.DOWNLOAD_ASSESSMENTS,PermissionKey.VIEW_SUBMISSIONS,PermissionKey.REVIEW_ANSWERS,PermissionKey.VIEW_ANSWER_KEY,PermissionKey.USE_AI],
+  [Role.STUDENT]: [PermissionKey.VIEW_MATERIALS, PermissionKey.VIEW_RESULTS],
 };
 
 export const ROLE_LABELS: Record<Exclude<Role, 'ADMIN'>, string> = {

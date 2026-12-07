@@ -436,4 +436,86 @@ describe('API integration & RBAC', () => {
       });
     }
   });
+
+  it('invalida o JWT no logout e apos troca de senha (SEG-02)', async () => {
+    const session = await loginAs('TesteProfessor', 'TesteProf123');
+    const meBefore = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    assert.equal(meBefore.status, 200);
+
+    const logoutRes = await fetch(`${baseUrl}/auth/logout`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    assert.equal(logoutRes.status, 200);
+
+    const meAfterLogout = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${session.token}` },
+    });
+    assert.equal(meAfterLogout.status, 401);
+
+    const admin = await loginAs('Teste', 'Teste123');
+    const users = (await (
+      await fetch(`${baseUrl}/users`, { headers: { Authorization: `Bearer ${admin.token}` } })
+    ).json()) as Array<{ id: string; email: string }>;
+    const professor = users.find(user => user.email === 'testeprofessor@piaa.local');
+    assert.ok(professor);
+
+    const fresh = await loginAs('TesteProfessor', 'TesteProf123');
+    const patchRes = await fetch(`${baseUrl}/users/${professor!.id}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${admin.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'TesteProf123' }),
+    });
+    assert.equal(patchRes.status, 200);
+
+    const meAfterPasswordChange = await fetch(`${baseUrl}/auth/me`, {
+      headers: { Authorization: `Bearer ${fresh.token}` },
+    });
+    assert.equal(meAfterPasswordChange.status, 401);
+  });
+
+  it('bloqueia a conta apos 10 falhas de login consecutivas (SEG-03)', async () => {
+    const email = `lockout-${Date.now()}@piaa.local`;
+    const passwordHash = await (await import('bcryptjs')).default.hash('SenhaCorreta123', 12);
+    const created = await prisma.user.create({
+      data: {
+        name: 'Lockout Test',
+        email,
+        passwordHash,
+        role: 'PROFESSOR',
+      },
+    });
+
+    try {
+      for (let attempt = 0; attempt < 10; attempt += 1) {
+        const fail = await fetch(`${baseUrl}/auth/login`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, password: 'errada' }),
+        });
+        assert.equal(fail.status, 401);
+        const body = (await fail.json()) as { message: string };
+        assert.equal(body.message, 'Login ou senha inválidos.');
+      }
+
+      const locked = await fetch(`${baseUrl}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password: 'SenhaCorreta123' }),
+      });
+      assert.equal(locked.status, 401);
+      assert.equal(((await locked.json()) as { message: string }).message, 'Login ou senha inválidos.');
+
+      const row = await prisma.user.findUnique({
+        where: { id: created.id },
+        select: { failedLogins: true, lockedUntil: true },
+      });
+      assert.equal(row?.failedLogins, 10);
+      assert.ok(row?.lockedUntil && row.lockedUntil > new Date());
+    } finally {
+      await prisma.user.delete({ where: { id: created.id } });
+    }
+  });
 });

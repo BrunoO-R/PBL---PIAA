@@ -41,28 +41,95 @@ async function unlinkQuietly(filePath?: string): Promise<void> {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Falha ao limpar arquivo temporário:', error);
   });
 }
+app.set('trust proxy', 1);
 app.use(helmet());
 app.use(cors({ origin: config.clientOrigin }));
 app.use(express.json({ limit: '2mb' }));
 app.use('/api', rateLimit({ windowMs: 60_000, limit: 120 }) as unknown as express.RequestHandler);
 
+const LOGIN_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_ATTEMPTS = 5;
+const ACCOUNT_LOCK_AFTER = 10;
+const ACCOUNT_LOCK_MS = 15 * 60_000;
+const loginFailureMessage = 'Login ou senha inválidos.';
+const loginRateLimitMessage = { message: 'Muitas tentativas de login. Aguarde 15 minutos e tente novamente.' };
+const passthrough: express.RequestHandler = (_req, _res, next) => next();
+const loginIpLimiter = config.nodeEnv === 'test'
+  ? passthrough
+  : rateLimit({
+    windowMs: LOGIN_WINDOW_MS,
+    limit: LOGIN_MAX_ATTEMPTS,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: loginRateLimitMessage,
+  }) as unknown as express.RequestHandler;
+const loginEmailLimiter = config.nodeEnv === 'test'
+  ? passthrough
+  : rateLimit({
+    windowMs: LOGIN_WINDOW_MS,
+    limit: LOGIN_MAX_ATTEMPTS,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: loginRateLimitMessage,
+    keyGenerator: (req) => {
+      const raw = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
+      if (!raw) return `login-email:${req.ip || 'unknown'}`;
+      return `login-email:${raw.includes('@') ? raw : `${raw}@piaa.local`}`;
+    },
+    validate: false,
+  }) as unknown as express.RequestHandler;
+
 interface AuthRequest extends express.Request { user?: { id: string; role: Role; impersonatedBy?: string } }
+type JwtPayload = { id: string; role?: Role; tokenVersion?: number; impersonatedBy?: string; adminTokenVersion?: number };
+function signAccessToken(
+  user: { id: string; role: Role; tokenVersion: number },
+  options?: { impersonatedBy?: string; adminTokenVersion?: number; expiresIn?: jwt.SignOptions['expiresIn'] },
+) {
+  const payload: JwtPayload = {
+    id: user.id,
+    role: user.role,
+    tokenVersion: user.tokenVersion,
+    ...(options?.impersonatedBy ? { impersonatedBy: options.impersonatedBy } : {}),
+    ...(options?.adminTokenVersion !== undefined ? { adminTokenVersion: options.adminTokenVersion } : {}),
+  };
+  return jwt.sign(payload, JWT_SECRET, {
+    algorithm: 'HS256',
+    expiresIn: options?.expiresIn ?? '8h',
+  });
+}
 const auth = async (req: AuthRequest, res: express.Response, next: express.NextFunction) => {
   const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
   if (!token) return res.status(401).json({ message: 'Autenticação necessária.' });
   try {
-    const payload=jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as { id: string; impersonatedBy?: string };
-    const user=await prisma.user.findUnique({where:{id:payload.id},select:{id:true,role:true,active:true}});
-    if(!user||!user.active)return res.status(401).json({message:'Conta desativada ou inexistente.'});
-    if(payload.impersonatedBy){
-      if(!adminImpersonationEnabled)return res.status(401).json({message:'A visualização temporária de perfis está desativada neste ambiente.'});
-      const administrator=await prisma.user.findUnique({where:{id:payload.impersonatedBy},select:{role:true,active:true}});
-      if(!administrator?.active||administrator.role!==Role.ADMIN)return res.status(401).json({message:'A sessão temporária de visualização foi encerrada.'});
-      if(!['GET','HEAD','OPTIONS'].includes(req.method)){
+    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
+    const user = await prisma.user.findUnique({
+      where: { id: payload.id },
+      select: { id: true, role: true, active: true, tokenVersion: true },
+    });
+    if (!user || !user.active) return res.status(401).json({ message: 'Conta desativada ou inexistente.' });
+    if (payload.tokenVersion !== user.tokenVersion) {
+      return res.status(401).json({ message: 'Sessão inválida ou expirada.' });
+    }
+    if (payload.impersonatedBy) {
+      if (!adminImpersonationEnabled) return res.status(401).json({ message: 'A visualização temporária de perfis está desativada neste ambiente.' });
+      const administrator = await prisma.user.findUnique({
+        where: { id: payload.impersonatedBy },
+        select: { role: true, active: true, tokenVersion: true },
+      });
+      if (!administrator?.active || administrator.role !== Role.ADMIN) {
+        return res.status(401).json({ message: 'A sessão temporária de visualização foi encerrada.' });
+      }
+      if (
+        payload.adminTokenVersion !== undefined
+        && payload.adminTokenVersion !== administrator.tokenVersion
+      ) {
+        return res.status(401).json({ message: 'A sessão temporária de visualização foi encerrada.' });
+      }
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
         console.info(`[impersonation] admin=${payload.impersonatedBy} atuando como=${user.id}(${user.role}) em ${req.method} ${req.originalUrl}`);
       }
     }
-    req.user={id:user.id,role:user.role,...(payload.impersonatedBy?{impersonatedBy:payload.impersonatedBy}:{})};
+    req.user = { id: user.id, role: user.role, ...(payload.impersonatedBy ? { impersonatedBy: payload.impersonatedBy } : {}) };
     next();
   }
   catch { return res.status(401).json({ message: 'Sessão inválida ou expirada.' }); }
@@ -141,20 +208,59 @@ app.put('/api/admin/settings',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=
   if(!p.success)return res.status(400).json({message:'Revise o nome da instituição, semestre, ano e opções administrativas.'});
   const settings=await prisma.systemSetting.upsert({where:{id:'main'},create:{...p.data,requireIndependentReview:p.data.requireIndependentReview??true,updatedById:req.user!.id},update:{...p.data,updatedById:req.user!.id}});res.json(settings);
 });
-app.post('/api/auth/login', async (req,res) => {
+app.post('/api/auth/login', loginIpLimiter, loginEmailLimiter, async (req,res) => {
   try {
     const parsed = z.object({ email:z.string().trim().min(1).max(254), password:z.string().min(1) }).safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ message:'Informe o login e a senha.' });
     const identifier = parsed.data.email.toLowerCase();
     const email = identifier.includes('@') ? identifier : `${identifier}@piaa.local`;
     const user = await prisma.user.findUnique({ where:{ email } });
-    if (!user || !user.active || !(await bcrypt.compare(parsed.data.password,user.passwordHash))) return res.status(401).json({ message:'Login ou senha inválidos.' });
-    const token = jwt.sign({ id:user.id, role:user.role }, JWT_SECRET, { algorithm:'HS256', expiresIn:'8h' });
-  res.json({ token, user:{ id:user.id, name:user.name, email:user.email, role:user.role, permissions:await permissionsFor(user.role), impersonationAvailable:adminImpersonationEnabled&&user.role===Role.ADMIN } });
+    if (!user || !user.active) return res.status(401).json({ message: loginFailureMessage });
+    const now = new Date();
+    if (user.lockedUntil && user.lockedUntil > now) {
+      return res.status(401).json({ message: loginFailureMessage });
+    }
+    const passwordOk = await bcrypt.compare(parsed.data.password, user.passwordHash);
+    if (!passwordOk) {
+      const previousFailures = user.lockedUntil && user.lockedUntil <= now ? 0 : user.failedLogins;
+      const failedLogins = previousFailures + 1;
+      const lockedUntil = failedLogins >= ACCOUNT_LOCK_AFTER ? new Date(Date.now() + ACCOUNT_LOCK_MS) : null;
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { failedLogins, lockedUntil },
+      });
+      return res.status(401).json({ message: loginFailureMessage });
+    }
+    const refreshed = await prisma.user.update({
+      where: { id: user.id },
+      data: { failedLogins: 0, lockedUntil: null },
+      select: { id: true, name: true, email: true, role: true, tokenVersion: true },
+    });
+    const token = signAccessToken(refreshed);
+    res.json({
+      token,
+      user: {
+        id: refreshed.id,
+        name: refreshed.name,
+        email: refreshed.email,
+        role: refreshed.role,
+        permissions: await permissionsFor(refreshed.role),
+        impersonationAvailable: adminImpersonationEnabled && refreshed.role === Role.ADMIN,
+      },
+    });
   } catch (error) {
     console.error('Falha ao validar login:', error);
     res.status(503).json({ message:'Não foi possível validar o login. Confira se o PostgreSQL está ativo.' });
   }
+});
+app.post('/api/auth/logout', auth, async (req: AuthRequest, res) => {
+  // Invalida a sessão real (admin, se estiver em impersonation; senão o próprio usuário).
+  const subjectId = req.user!.impersonatedBy || req.user!.id;
+  await prisma.user.update({
+    where: { id: subjectId },
+    data: { tokenVersion: { increment: 1 } },
+  });
+  res.json({ message: 'Sessão encerrada.' });
 });
 app.get('/api/auth/me', auth, async (req:AuthRequest,res) => {
   const user = await prisma.user.findUnique({ where:{id:req.user!.id}, select:{id:true,name:true,email:true,role:true} });
@@ -165,10 +271,13 @@ app.get('/api/auth/me', auth, async (req:AuthRequest,res) => {
 app.post('/api/admin/impersonate/:id',auth,allow(Role.ADMIN),async(req:AuthRequest,res)=>{
   if(!adminImpersonationEnabled)return res.status(404).json({message:'A visualização temporária de perfis está desativada neste ambiente.'});
   if(req.user!.impersonatedBy)return res.status(403).json({message:'Encerre a visualização atual antes de trocar de perfil.'});
-  const target=await prisma.user.findUnique({where:{id:req.params.id},select:{id:true,name:true,email:true,role:true,active:true}});
-  if(!target||!target.active)return res.status(404).json({message:'Usuário ativo não encontrado.'});
+  const [target, administrator] = await Promise.all([
+    prisma.user.findUnique({ where: { id: req.params.id }, select: { id: true, name: true, email: true, role: true, active: true, tokenVersion: true } }),
+    prisma.user.findUnique({ where: { id: req.user!.id }, select: { tokenVersion: true } }),
+  ]);
+  if(!target||!target.active||!administrator)return res.status(404).json({message:'Usuário ativo não encontrado.'});
   if(target.role===Role.ADMIN)return res.status(400).json({message:'Escolha uma conta de outro perfil para a visualização.'});
-  const token=jwt.sign({id:target.id,role:target.role,impersonatedBy:req.user!.id},JWT_SECRET,{algorithm:'HS256',expiresIn:'30m'});
+  const token=signAccessToken(target,{impersonatedBy:req.user!.id,adminTokenVersion:administrator.tokenVersion,expiresIn:'30m'});
   console.info(`Visualização temporária: ADMIN ${req.user!.id} como ${target.role} ${target.id}`);
   res.json({token,user:{id:target.id,name:target.name,email:target.email,role:target.role,permissions:await permissionsFor(target.role),impersonatedBy:req.user!.id}});
 });
@@ -237,7 +346,16 @@ app.patch('/api/users/:id', auth, allow(Role.ADMIN), async (req:AuthRequest,res)
   try {
     const updated=await prisma.user.update({
       where:{id:req.params.id},
-      data:{...fields,...(email?{email:email.toLowerCase()}:{}),...(password?{passwordHash:await bcrypt.hash(password,12)}:{})},
+      data:{
+        ...fields,
+        ...(email?{email:email.toLowerCase()}:{}),
+        ...(password?{
+          passwordHash:await bcrypt.hash(password,12),
+          tokenVersion:{increment:1},
+          failedLogins:0,
+          lockedUntil:null,
+        }:{}),
+      },
       select:{id:true,name:true,email:true,role:true,active:true,createdAt:true},
     });
     res.json(updated);

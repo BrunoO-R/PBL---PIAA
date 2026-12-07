@@ -366,4 +366,74 @@ describe('API integration & RBAC', () => {
     });
     assert.equal(cleanDelete.status, 200);
   });
+
+  it('exige justificativa para retificar nota ja fechada e grava historico GradeChange (RN-08)', async () => {
+    const apoio = await loginAs('TesteApoio', 'TesteApoio123');
+    const prof = await loginAs('TesteProfessor', 'TesteProf123');
+    const admin = await loginAs('Teste', 'Teste123');
+
+    const assessments = (await (
+      await fetch(`${baseUrl}/assessments`, { headers: { Authorization: `Bearer ${apoio.token}` } })
+    ).json()) as Array<{ id: string; status: string }>;
+    const sent = assessments.find(a => a.status === 'SENT_TO_SUPPORT')!;
+    const minimalPdf = Buffer.from(
+      '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF',
+    );
+    const fd = new FormData();
+    fd.append('file', new Blob([minimalPdf], { type: 'application/pdf' }), 'rn08.pdf');
+    fd.append('studentCode', 'RN08-ALUNO-01');
+
+    const created = (await (
+      await fetch(`${baseUrl}/assessments/${sent.id}/submissions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apoio.token}` },
+        body: fd,
+      })
+    ).json()) as { id: string; answers: Array<{ id: string }> };
+
+    try {
+      const closeRes = await fetch(`${baseUrl}/submissions/${created.id}/review`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          answers: created.answers.map(a => ({ id: a.id, awardedScore: 3 })),
+        }),
+      });
+      assert.equal(closeRes.status, 200);
+      assert.equal(((await closeRes.json()) as { status: string }).status, 'GRADED');
+
+      const withoutReason = await fetch(`${baseUrl}/submissions/${created.id}/review`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          answers: [{ id: created.answers[0].id, awardedScore: 5 }],
+        }),
+      });
+      assert.equal(withoutReason.status, 400);
+
+      const withReason = await fetch(`${baseUrl}/submissions/${created.id}/review`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${prof.token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reason: 'Revisao de recurso deferida',
+          answers: [{ id: created.answers[0].id, awardedScore: 5 }],
+        }),
+      });
+      assert.equal(withReason.status, 200);
+      const body = (await withReason.json()) as {
+        totalScore: number;
+        answers: Array<{ id: string; gradeChanges: Array<{ oldScore: number; newScore: number; reason: string }> }>;
+      };
+      assert.equal(body.totalScore, 8);
+      const changed = body.answers.find(a => a.id === created.answers[0].id)!;
+      assert.equal(changed.gradeChanges.length, 1);
+      assert.equal(changed.gradeChanges[0].oldScore, 3);
+      assert.equal(changed.gradeChanges[0].newScore, 5);
+    } finally {
+      await fetch(`${baseUrl}/submissions/${created.id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${admin.token}` },
+      });
+    }
+  });
 });

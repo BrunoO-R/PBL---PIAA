@@ -57,7 +57,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [x] **RN-05** `(P1 · P)` — Impedir auto-aprovação da prova pelo próprio autor (`requireIndependentReview` configurável em `SystemSetting`)
 - [x] **RN-06** `(P1 · P)` — Garantir apenas uma digitalização por aluno/prova (`@@unique([assessmentId, studentCode])` + substituição)
 - [ ] **RN-07** `(P1 · G)` — Modelos `Student`, `ClassGroup` e `Enrollment`, importação CSV de alunos e autocomplete na digitalização
-- [ ] **RN-08** `(P1 · M)` — Histórico de alterações de notas pós-fechamento (`GradeChange` com motivo obrigatório)
+- [x] **RN-08** `(P1 · M)` — Histórico de alterações de notas pós-fechamento (`GradeChange` com motivo obrigatório)
 - [ ] **RN-09** `(P2 · M)` — Suporte a anulação de questão (`Question.annulled`) e registro de aluno ausente (`ABSENT`)
 - [ ] **RN-10** `(P2 · M)` — Permitir de 2 a 5 alternativas configuráveis (A–E) em questões objetivas
 - [ ] **RN-11** `(P1 · P)` — Migrar campos `points`, `awardedScore`, `suggestedScore` e `totalScore` de `Float` para `Decimal(5,2)`
@@ -77,7 +77,7 @@ Este documento rastreia a implementação de todas as melhorias mapeadas em [PIA
 - [ ] **OCR-05** `(P2 · G)` — Interface `HandwritingRecognizer` com suporte a modelos HTR / multimodais em recortes de respostas
 - [ ] **OCR-06** `(P1 · M)` — Processamento assíncrono de OCR em fila (`pg-boss` no PostgreSQL + worker dedicado)
 - [x] **OCR-07** `(P1 · P)` — Centralizar detecção da alternativa marcada no servidor (`option-detection.ts` + `Answer.selectedOptionLabel`)
-- [ ] **OCR-08** `(P1 · M)` — Mascarar dados pessoais (nome, matrícula, CPF, e-mail, telefone) antes de chamadas à IA externa
+- [x] **OCR-08** `(P1 · M)` — Mascarar dados pessoais (nome, matrícula, CPF, e-mail, telefone) antes de chamadas à IA externa
 
 ---
 

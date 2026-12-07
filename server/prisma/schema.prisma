@@ -72,6 +72,7 @@ model User {
   assessments Assessment[]
   reviewedAssessments Assessment[] @relation("AssessmentReview")
   reviewedAnswers Answer[] @relation("AnswerReview")
+  gradeChanges GradeChange[] @relation("GradeChanger")
   updatedSettings SystemSetting[] @relation("SettingsUpdater")
   updatedPermissions RolePermission[] @relation("PermissionUpdater")
 }
@@ -207,8 +208,23 @@ model Answer {
   submission      Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
   question        Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
   reviewedBy User? @relation("AnswerReview", fields: [reviewedById], references: [id])
+  gradeChanges GradeChange[]
 
   @@unique([questionId, submissionId])
+}
+
+model GradeChange {
+  id          String   @id @default(cuid())
+  answerId    String
+  oldScore    Float
+  newScore    Float
+  reason      String   @db.Text
+  changedById String?
+  createdAt   DateTime @default(now())
+  answer      Answer   @relation(fields: [answerId], references: [id], onDelete: Cascade)
+  changedBy   User?    @relation("GradeChanger", fields: [changedById], references: [id], onDelete: SetNull)
+
+  @@index([answerId, createdAt])
 }
 
 model SystemSetting {

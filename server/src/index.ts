@@ -17,6 +17,7 @@ import { extractDocumentText } from './services/documents.js';
 import { generateQuestionsFromMaterials, suggestAnswerGrades } from './services/assessment-generator.js';
 import { segmentAnswersByQuestion } from './services/answer-segmentation.js';
 import { evaluateObjectiveAnswer } from './services/option-detection.js';
+import { maskStudentPii } from './services/pii-masking.js';
 import { parseAssessmentText } from './services/assessment-import.js';
 import { requiredPermissionForTransition } from './services/assessment-workflow.js';
 import { DEFAULT_ROLE_PERMISSIONS, PERMISSION_CATALOG, ROLE_LABELS, validatePermissionDependencies } from './services/permissions.js';
@@ -640,10 +641,10 @@ app.post('/api/assessments/:id/submissions', auth, requirePermission(PermissionK
 });
 app.get('/api/submissions', auth, requirePermission(PermissionKey.VIEW_SUBMISSIONS), async (req:AuthRequest,res) => {
   const [items,canSeeAnswerKey]=await Promise.all([
-    prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}}}}},orderBy:{createdAt:'desc'}}),
+    prisma.submission.findMany({include:{assessment:{include:{subject:true,questions:{include:{options:true},orderBy:{position:'asc'}}}},answers:{include:{question:{include:{options:true}},gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}},orderBy:{createdAt:'desc'}}),
     userHasPermission(req.user!.role,PermissionKey.VIEW_ANSWER_KEY),
   ]);
-  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(q=>sanitizeQuestion(q,canSeeAnswerKey))},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null}),question:sanitizeQuestion(answer.question,canSeeAnswerKey)}))})));
+  res.json(items.map(item=>({...item,assessment:{...item.assessment,questions:item.assessment.questions.map(q=>sanitizeQuestion(q,canSeeAnswerKey))},answers:item.answers.map(answer=>({...(canSeeAnswerKey?answer:{...answer,suggestedScore:null,feedback:null,gradeChanges:[]}),question:sanitizeQuestion(answer.question,canSeeAnswerKey)}))})));
 });
 app.delete('/api/submissions/:id',auth,forbidDuringImpersonation,allow(Role.ADMIN),async(req,res)=>{
   const item=await prisma.submission.findUnique({where:{id:req.params.id},select:{id:true,filePath:true}});
@@ -658,7 +659,9 @@ app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(Permission
   const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{professor:true}},answers:{include:{question:{include:{options:true}}}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});if(sub.status==='GRADED')return res.status(409).json({message:'A avaliação já foi corrigida e finalizada.'});
   const provider=config.aiProvider;if(provider==='none')return res.status(503).json({message:'Sugestões de IA estão desativadas. Nenhuma resposta foi enviada externamente.'});if(provider!=='openai')return res.status(400).json({message:'Provedor não suportado.'});const apiKey=config.openAiApiKey;const model=config.aiModel;if(!apiKey||!model)return res.status(503).json({message:'Configure OPENAI_API_KEY e AI_MODEL no servidor.'});
   const unanswered=sub.answers.filter(answer=>!answer.transcribedText?.trim());if(unanswered.length)return res.status(400).json({message:'Transcreva as respostas por questão antes de solicitar sugestões de correção.'});
-  try{const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:answer.question.points,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:answer.transcribedText||''}))});
+  try{
+    console.info(`[ai-suggestions] user=${req.user!.id} submission=${sub.id} answers=${sub.answers.length} at=${new Date().toISOString()}`);
+    const suggestions=await suggestAnswerGrades({model,apiKey,answers:sub.answers.map(answer=>({id:answer.id,statement:answer.question.statement,type:answer.question.type,points:answer.question.points,answerKey:answer.question.answerKey,rubric:answer.question.rubric,options:answer.question.options.map(option=>({label:option.label,text:option.text})),transcribedText:maskStudentPii(answer.transcribedText||'',{studentName:sub.studentName,studentCode:sub.studentCode})}))});
     if(suggestions.length!==sub.answers.length||suggestions.some(s=>!sub.answers.some(answer=>answer.id===s.answerId)))return res.status(502).json({message:'A IA não retornou uma sugestão para cada resposta. Nenhuma sugestão foi salva.'});
     for(const suggestion of suggestions){const answer=sub.answers.find(a=>a.id===suggestion.answerId)!;if(suggestion.suggestedScore>answer.question.points)return res.status(502).json({message:'O provedor retornou pontuação acima do limite. Nenhuma sugestão foi salva.'});if(suggestion.selectedOptionLabel&&!answer.question.options.some(option=>(option.label||'')===suggestion.selectedOptionLabel))return res.status(502).json({message:'O provedor retornou alternativa inexistente. Nenhuma sugestão foi salva.'});}
     await prisma.$transaction(suggestions.map(suggestion=>prisma.answer.update({where:{id:suggestion.answerId},data:{suggestedScore:suggestion.suggestedScore,feedback:suggestion.feedback,confidence:suggestion.confidence,selectedOptionLabel:suggestion.selectedOptionLabel,needsHumanReview:true}})));
@@ -666,15 +669,28 @@ app.post('/api/submissions/:id/ai-suggestions',auth,requirePermission(Permission
   }catch(error){console.error('Falha nas sugestões de correção:',error);return res.status(502).json({message:error instanceof Error?error.message:'Não foi possível sugerir as notas.'});}
 });
 app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REVIEW_ANSWERS),async(req:AuthRequest,res)=>{
-  const p=z.object({transcriptionText:z.string().optional(),answers:z.array(z.object({id:z.string(),transcribedText:z.string().optional(),awardedScore:z.number().min(0).optional(),feedback:z.string().optional(),selectedOptionLabel:z.string().nullable().optional()})).min(1)}).safeParse(req.body);if(!p.success)return res.status(400).json({message:'Dados de revisão inválidos.'});
+  const p=z.object({reason:z.string().trim().max(500).optional(),transcriptionText:z.string().optional(),answers:z.array(z.object({id:z.string(),transcribedText:z.string().optional(),awardedScore:z.number().min(0).optional(),feedback:z.string().optional(),selectedOptionLabel:z.string().nullable().optional()})).min(1)}).safeParse(req.body);if(!p.success)return res.status(400).json({message:'Dados de revisão inválidos.'});
   if(req.user!.impersonatedBy&&p.data.answers.some(answer=>answer.awardedScore!==undefined)){
     return res.status(403).json({message:'O fechamento ou alteração de notas é bloqueado durante a visualização temporária de perfil.'});
   }
-  const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{questions:true}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});
+  const sub=await prisma.submission.findUnique({where:{id:req.params.id},include:{assessment:{include:{questions:true}},answers:{include:{question:{include:{options:true}}}}}});if(!sub)return res.status(404).json({message:'Digitalização não encontrada.'});
+  const currentById=new Map(sub.answers.map(item=>[item.id,item]));
   for(const answer of p.data.answers){
-    const current=await prisma.answer.findFirst({where:{id:answer.id,submissionId:sub.id},include:{question:{include:{options:true}}}});
+    const current=currentById.get(answer.id);
     if(!current)return res.status(400).json({message:'Uma resposta não pertence a esta prova.'});
     if(answer.awardedScore!==undefined&&answer.awardedScore>current.question.points)return res.status(400).json({message:'A nota não pode superar os pontos da questão.'});
+  }
+  const scoreChanges=sub.status==='GRADED'
+    ? p.data.answers.filter(answer=>{
+        const current=currentById.get(answer.id)!;
+        return answer.awardedScore!==undefined&&current.awardedScore!==null&&Math.abs(answer.awardedScore-current.awardedScore)>1e-6;
+      })
+    : [];
+  if(scoreChanges.length>0&&(!p.data.reason||p.data.reason.length<3)){
+    return res.status(400).json({message:'Esta prova já teve a nota fechada. Informe o motivo da retificação para alterar a nota.'});
+  }
+  for(const answer of p.data.answers){
+    const current=currentById.get(answer.id)!;
     let objectiveFields:{selectedOptionLabel?:string|null;suggestedScore?:number|null;feedback?:string|null}={};
     if(current.question.type===QuestionType.OBJECTIVE&&(answer.selectedOptionLabel!==undefined||answer.transcribedText!==undefined)){
       const evaluated=evaluateObjectiveAnswer(answer.transcribedText??current.transcribedText,current.question,answer.selectedOptionLabel);
@@ -696,9 +712,23 @@ app.patch('/api/submissions/:id/review',auth,requirePermission(PermissionKey.REV
       },
     });
   }
+  if(scoreChanges.length>0&&p.data.reason){
+    await prisma.gradeChange.createMany({
+      data:scoreChanges.map(change=>{
+        const prev=currentById.get(change.id)!;
+        return {
+          answerId:change.id,
+          oldScore:prev.awardedScore!,
+          newScore:change.awardedScore!,
+          reason:p.data.reason!,
+          changedById:req.user!.id,
+        };
+      }),
+    });
+  }
   if(p.data.transcriptionText!==undefined)await prisma.submission.update({where:{id:sub.id},data:{transcriptionText:p.data.transcriptionText}});
   const answers=await prisma.answer.findMany({where:{submissionId:sub.id}});const complete=answers.every(a=>!a.needsHumanReview&&a.awardedScore!==null);const total=complete?answers.reduce((sum,a)=>sum+(a.awardedScore||0),0):null;
-  const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true}}}});res.json(updated);
+  const updated=await prisma.submission.update({where:{id:sub.id},data:{status:complete?'GRADED':'OCR_REVIEW',totalScore:total},include:{answers:{include:{question:true,gradeChanges:{include:{changedBy:{select:{name:true}}},orderBy:{createdAt:'desc'}}}}}});res.json(updated);
 });
 
 app.use((err:unknown,req:express.Request,res:express.Response,_next:express.NextFunction)=>{
